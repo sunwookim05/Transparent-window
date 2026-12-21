@@ -24,6 +24,7 @@ typedef struct APP {
     HWINEVENTHOOK popupEventHook;
     HWND trayWindow;
     boolean trayIconAdded;
+    boolean trayIconV4;
     UINT taskbarCreatedMessage;
 
     void (*load)(struct APP*);

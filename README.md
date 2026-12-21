@@ -67,7 +67,8 @@ Right-click the tray icon to open the menu.
 
 - Open `Setting > Preset > Custom Alpha` to adjust the vertical slider directly inside the submenu. Drag upward for more opacity or downward for more transparency. Changes save immediately; Up/Down adjust by one alpha step and Home/End select the endpoints.
 - Open `Setting > Hotkeys` and click a shortcut combination directly inside the submenu to record, then hold modifier keys and middle-click (Apply/Restore) or scroll (Adjust). Recordings save immediately. Duplicate Apply/Restore combinations are rejected. Click the combination again or press Escape to cancel recording.
-- Slider adjustment and shortcut recording keep the tray menu open. Normal menu navigation and outside-click dismissal remain available.
+- The context menu stays open while adjusting the slider and recording shortcuts. Click outside to dismiss the menu. Escape cancels recording first, then returns through the menu levels. No separate settings windows open.
+- Submenus prefer a consistent leftward cascade with a slight upward offset. Placement stays within the clicked monitor, and diagonal pointer travel preserves the submenu briefly instead of switching neighboring rows.
 
 - `Setting > Explorer Auto Transparency`: enable or disable automatic transparency for supported Explorer windows.
 - `Setting > Popup Menu Transparency`: enable or disable best-effort transparency for popup/context menus.
@@ -75,7 +76,7 @@ Right-click the tray icon to open the menu.
 - `Setting > Hotkeys`: record shortcut modifier keys inside the submenu.
 - `Setting > Language`: choose System default, English, or Korean.
 - `Setting > Preset`: choose the transparency level used by automatic mode and the apply-preset shortcut.
-- `Setting > Preset > Custom Alpha`: choose an opacity from 60 to 255 inside the submenu (displayed directly as 60–255).
+- `Setting > Preset > Custom Alpha`: choose an opacity from 60 to 255 inside the submenu.
 - `Setting > Uninstall`: remove the installed executable, startup task, app registry settings, and bundled certificate registration.
 - `Check for Updates`: manually check the latest GitHub Release.
 - `Open Log`: open the updater log file.
@@ -100,7 +101,7 @@ gcc src\main.c src\App.c src\Installer.c src\Updater.c src\Settings.c src\Transp
 - Some protected, game, GPU-accelerated, or security-sensitive windows may reject transparency changes.
 - The app is optimized for Windows Explorer and common shell windows.
 - Popup menu transparency is best effort on Windows 11. Classic Win32 menu windows are handled conservatively so context menus keep opening reliably.
-- Tray menus are closed before opening popup panels so sliders and recording controls keep mouse and keyboard input reliably.
+- The tray context menu owns mouse capture and input handling, so editable submenu rows do not dismiss the menu as completed commands.
 - Administrator rights are required for first-run setup, certificate registration, and highest-privilege startup registration.
 
 ## License

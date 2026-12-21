@@ -55,7 +55,8 @@ static boolean apply(Transparency* self, HWND hwnd, BYTE alpha) {
 
 static void refresh(Transparency* self, HWND hwnd) {
     (void)self;
-    SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 static boolean isTarget(Transparency* self, HWND hwnd) {

@@ -2,6 +2,7 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 #include <commctrl.h>
@@ -10,8 +11,10 @@
 #include "Installer.h"
 #include "Updater.h"
 
+
 #define WM_TRAY (WM_USER + 1)
 #define WM_TRAY_RECORD (WM_USER + 3)
+#define WM_OPEN_TRAY_MENU (WM_APP + 20)
 #define ID_TRAY_HINT 1302
 #define ID_TRAY_ALPHA_TITLE 1303
 #define ID_TRAY_HOTKEY_TITLE 1304
@@ -20,11 +23,10 @@
 #define TRAY_ID 1
 #define TRAY_RETRY_TIMER_ID 100
 #define TRAY_STATUS_TIMER_ID 101
-#define TRAY_MENU_TIMER_ID 102
-#define ID_INLINE_ALPHA 1400
-#define ID_INLINE_APPLY 1401
-#define ID_INLINE_RESTORE 1402
-#define ID_INLINE_ADJUST 1403
+#define ID_PANEL_ALPHA 1400
+#define ID_PANEL_APPLY 1401
+#define ID_PANEL_RESTORE 1402
+#define ID_PANEL_ADJUST 1403
 
 #define ID_SETTING_EXPLORER  10
 #define ID_SETTING_STARTUP   11
@@ -93,22 +95,13 @@ static BYTE confirmDialogAlpha = ALPHA_OPAQUE;
 static boolean statusMenuOpen = false;
 
 
-static HMENU inlineAlphaMenu = null;
-static HMENU inlineKeysMenu = null;
-static HWND inlineMenuWindow = null;
-static HMENU inlineActiveMenu = null;
-static boolean inlinePointerPressed = false;
-#define WM_INLINE_POINTER (WM_USER + 5)
-static int inlineRecordingAction = HOTKEY_ACTION_NONE;
-static boolean inlineDragging = false;
-static HMENU selectedInlineMenu = null;
-static UINT selectedInlineItem = 0;
+static HWND inlineEditorWindow = null;
+static int recordingAction = HOTKEY_ACTION_NONE;
+static boolean alphaDragging = false;
 static DWORD recordedModifierKeys = 0;
-static HHOOK menuMessageHook = NULL;
-static HHOOK menuPointerHook = NULL;
-static HANDLE menuOpacityTimer = NULL;
-static boolean inlineMiddlePressed = false;
-#define WM_INLINE_START (WM_USER + 4)
+static boolean recordingMiddlePressed = false;
+static boolean trayMenuPending = false;
+static POINT trayMenuPoint;
 
 
 typedef struct {
@@ -353,13 +346,14 @@ static boolean addTrayIcon(App* self) {
 
     if (Shell_NotifyIconA(NIM_ADD, &data)) {
         data.uVersion = NOTIFYICON_VERSION_4;
-        Shell_NotifyIconA(NIM_SETVERSION, &data);
+        self->trayIconV4 = Shell_NotifyIconA(NIM_SETVERSION, &data) != FALSE;
         self->trayIconAdded = true;
         KillTimer(self->trayWindow, TRAY_RETRY_TIMER_ID);
         return true;
     }
 
     self->trayIconAdded = false;
+    self->trayIconV4 = false;
     SetTimer(self->trayWindow, TRAY_RETRY_TIMER_ID, 2000, null);
     return false;
 }
@@ -372,8 +366,10 @@ static void removeTrayIcon(App* self) {
     self->trayIconAdded = false;
 }
 
-static boolean isTrayContextMenu(LPARAM l) {
+static boolean isTrayContextMenu(App* self, LPARAM l) {
     UINT event = LOWORD(l);
+    if (self->trayIconV4)
+        return event == WM_CONTEXTMENU && HIWORD(l) == TRAY_ID;
     return l == WM_RBUTTONUP || l == WM_CONTEXTMENU ||
         event == WM_RBUTTONUP || event == WM_CONTEXTMENU;
 }
@@ -745,7 +741,8 @@ static boolean isAutoTarget(App* self, HWND hwnd) {
 static boolean isOwnTrayMenu(HWND hwnd) {
     char cls[64] = {0};
     GetClassNameA(hwnd, cls, sizeof(cls));
-    return !strcmp(cls, "#32768") && GetWindowThreadProcessId(hwnd, NULL) == GetCurrentThreadId();
+    return (!strcmp(cls, "#32768") || !strcmp(cls, "TransparencyContextSurface")) &&
+        GetWindowThreadProcessId(hwnd, NULL) == GetCurrentThreadId();
 }
 
 static boolean isPopupMenuWindow(HWND hwnd) {
@@ -757,6 +754,8 @@ static boolean isPopupMenuWindow(HWND hwnd) {
         return false;
 
     GetClassNameA(hwnd, cls, sizeof(cls));
+    if (!strcmp(cls, "TransparencyContextSurface"))
+        return isOwnTrayMenu(hwnd);
     if (!strcmp(cls, "#32768"))
         return true;
     if (!strcmp(cls, "NotifyIconOverflowWindow") || !strcmp(cls, "TopLevelWindowForOverflowXamlIsland"))
@@ -870,7 +869,7 @@ static void applyExplorerAutoAll(App* self) {
     EnumWindows(applyExplorerAutoWindow, (LPARAM)self);
 }
 
-static void drawTrayMenuItem(DRAWITEMSTRUCT* draw, MenuItemData* item) {
+static void drawTrayMenuItem(DRAWITEMSTRUCT* draw, MenuItemData* item, int submenuDirection) {
     RECT rect = draw->rcItem;
     RECT fillRect = rect;
     RECT textRect = rect;
@@ -946,7 +945,7 @@ static void drawTrayMenuItem(DRAWITEMSTRUCT* draw, MenuItemData* item) {
         arrowRect.left = arrowRect.right - 22;
         arrowRect.right -= 8;
         SetTextColor(draw->hDC, UI_MUTED);
-        DrawTextW(draw->hDC, L">", -1, &arrowRect, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        DrawTextW(draw->hDC, submenuDirection < 0 ? L"<" : L">", -1, &arrowRect, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     }
 
     if (oldFont)
@@ -1005,237 +1004,7 @@ static void paintTrayCard(HDC dc, RECT rect, COLORREF fill, COLORREF border) {
     DeleteObject(brush);
 }
 
-static int inlineAction(UINT id) {
-    return id >= ID_INLINE_APPLY && id <= ID_INLINE_ADJUST ? (int)(id - ID_INLINE_APPLY + 1) : HOTKEY_ACTION_NONE;
-}
-
-static void changeInlineAlpha(HWND hwnd, int y) {
-    RECT rect;
-    if (!GetMenuItemRect(appContext->trayWindow, inlineAlphaMenu, 0, &rect)) return;
-    POINT point = {0, y};
-    ClientToScreen(hwnd, &point);
-    int top = rect.top + 60;
-    int bottom = rect.bottom - 24;
-    int value = 255 - ((point.y - top) * 195 + (bottom - top) / 2) / (bottom - top);
-    value = max(60, min(255, value));
-    appContext->settings.preset = PRESET_CUSTOM;
-    appContext->settings.customAlpha = (BYTE)value;
-    appContext->settings.save(&appContext->settings);
-    appContext->applyExplorerAutoAll(appContext);
-    RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-}
-
-static void startInlineRecording(HWND hwnd, UINT id) {
-    int action = inlineAction(id);
-    if (!action) return;
-    inlineRecordingAction = inlineRecordingAction == action ? HOTKEY_ACTION_NONE : action;
-    inlineMenuWindow = hwnd;
-    RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-}
-
-static LRESULT CALLBACK inlineMenuProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref) {
-    HMENU menu = (HMENU)ref;
-    if (menu == inlineAlphaMenu) {
-        if (msg == WM_LBUTTONDOWN || (msg == WM_MOUSEMOVE && inlineDragging)) {
-            if (msg == WM_LBUTTONDOWN) inlineDragging = true;
-            changeInlineAlpha(hwnd, (short)HIWORD(l));
-            return 0;
-        }
-        if (msg == WM_LBUTTONUP) {
-            if (inlineDragging) changeInlineAlpha(hwnd, (short)HIWORD(l));
-            inlineDragging = false;
-            return 0;
-        }
-        if (msg == WM_CAPTURECHANGED) inlineDragging = false;
-        if (msg == WM_KEYDOWN && (w == VK_UP || w == VK_DOWN || w == VK_HOME || w == VK_END)) {
-            int alpha = getCurrentAlpha(appContext);
-            alpha = w == VK_HOME ? 255 : w == VK_END ? 60 : alpha + (w == VK_UP ? 1 : -1);
-            appContext->settings.preset = PRESET_CUSTOM;
-            appContext->settings.customAlpha = (BYTE)max(60, min(255, alpha));
-            appContext->settings.save(&appContext->settings);
-            appContext->applyExplorerAutoAll(appContext);
-            InvalidateRect(hwnd, NULL, false);
-            return 0;
-        }
-    } else if (menu == inlineKeysMenu && (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP)) {
-        if (msg == WM_LBUTTONUP) {
-            POINT point = {(short)LOWORD(l), (short)HIWORD(l)};
-            ClientToScreen(hwnd, &point);
-            for (UINT i = 0; i < 3; i++) {
-                RECT rect;
-                if (GetMenuItemRect(appContext->trayWindow, menu, i, &rect) && PtInRect(&rect, point))
-                    startInlineRecording(hwnd, ID_INLINE_APPLY + i);
-            }
-        }
-        return 0;
-    }
-    if (msg == WM_SHOWWINDOW && !w && menu == inlineKeysMenu)
-        inlineRecordingAction = HOTKEY_ACTION_NONE;
-    if (msg == WM_NCDESTROY) {
-        appContext->tracker.remove(&appContext->tracker, hwnd);
-        if (inlineMenuWindow == hwnd) { inlineMenuWindow = null; inlineRecordingAction = HOTKEY_ACTION_NONE; }
-        RemoveWindowSubclass(hwnd, inlineMenuProc, id);
-    }
-    return DefSubclassProc(hwnd, msg, w, l);
-}
-
-static BOOL CALLBACK attachInlineMenus(HWND hwnd, LPARAM param) {
-    App* self = (App*)param;
-    char cls[64];
-    RECT windowRect;
-    GetClassNameA(hwnd, cls, sizeof(cls));
-    if (strcmp(cls, "#32768") || !IsWindowVisible(hwnd)) return true;
-    GetWindowRect(hwnd, &windowRect);
-    HMENU candidates[] = {inlineAlphaMenu, inlineKeysMenu};
-    for (int i = 0; i < 2; i++) {
-        RECT itemRect;
-        if (candidates[i] && GetMenuItemRect(self->trayWindow, candidates[i], 0, &itemRect) &&
-            itemRect.right > itemRect.left && itemRect.bottom > itemRect.top &&
-            itemRect.left >= windowRect.left && itemRect.right <= windowRect.right &&
-            itemRect.top >= windowRect.top && itemRect.bottom <= windowRect.bottom) {
-            SetWindowSubclass(hwnd, inlineMenuProc, 77, (DWORD_PTR)candidates[i]);
-            inlineMenuWindow = hwnd;
-            inlineActiveMenu = candidates[i];
-        }
-    }
-    if (self->transparency.getWindowAlpha(&self->transparency, hwnd) != getCurrentAlpha(self)) {
-        applyPopupTransparency(self, hwnd);
-        // Run from the menu loop, after native positioning/painting has returned.
-        // A layered menu needs a fresh paint without waiting for mouse input.
-        RedrawWindow(hwnd, NULL, NULL,
-            RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW | RDW_ALLCHILDREN);
-    }
-    return true;
-}
-
-static BOOL CALLBACK detachInlineMenus(HWND hwnd, LPARAM param) {
-    (void)param;
-    RemoveWindowSubclass(hwnd, inlineMenuProc, 77);
-    return true;
-}
-
-static BOOL CALLBACK updateVisibleMenuOpacity(HWND hwnd, LPARAM param) {
-    App* self = (App*)param;
-    char cls[64] = {0};
-    RECT rect;
-    GetClassNameA(hwnd, cls, sizeof(cls));
-    if (strcmp(cls, "#32768") || !IsWindowVisible(hwnd) ||
-        !GetWindowRect(hwnd, &rect) || rect.right <= rect.left || rect.bottom <= rect.top)
-        return TRUE;
-    BYTE alpha = getCurrentAlpha(self);
-    if (self->transparency.getWindowAlpha(&self->transparency, hwnd) != alpha &&
-        self->transparency.apply(&self->transparency, hwnd, alpha)) {
-        // This worker runs even when the native menu loop is waiting for input.
-        // Own menu windows are transient; keep the shared tracker on the UI thread.
-        RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
-        DWORD_PTR result;
-        SendMessageTimeout(self->trayWindow, WM_NULL, 0, 0,
-            SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &result);
-    }
-    return TRUE;
-}
-
-static VOID CALLBACK menuOpacityTick(PVOID context, BOOLEAN fired) {
-    App* self = (App*)context;
-    (void)fired;
-    EnumThreadWindows(GetWindowThreadProcessId(self->trayWindow, NULL),
-        updateVisibleMenuOpacity, (LPARAM)self);
-}
-
-static boolean handleInlinePointer(UINT message, POINT screenPoint) {
-    if (!appContext || (message != WM_LBUTTONDOWN && message != WM_LBUTTONUP &&
-        !(message == WM_MOUSEMOVE && inlinePointerPressed))) return false;
-    EnumThreadWindows(GetCurrentThreadId(), attachInlineMenus, (LPARAM)appContext);
-    if (!inlineMenuWindow || !inlineActiveMenu || !IsWindowVisible(inlineMenuWindow)) return false;
-    RECT windowRect;
-    GetWindowRect(inlineMenuWindow, &windowRect);
-    boolean hit = inlinePointerPressed;
-    for (UINT i = 0; !hit && i < (inlineActiveMenu == inlineKeysMenu ? 3u : 1u); i++) {
-        RECT row;
-        if (GetMenuItemRect(appContext->trayWindow, inlineActiveMenu, i, &row) &&
-            row.left >= windowRect.left && row.right <= windowRect.right &&
-            PtInRect(&windowRect, screenPoint) && PtInRect(&row, screenPoint)) hit = true;
-    }
-    if (!hit) return false;
-    if (message == WM_LBUTTONDOWN) inlinePointerPressed = true;
-    if (message == WM_LBUTTONUP) inlinePointerPressed = false;
-    ScreenToClient(inlineMenuWindow, &screenPoint);
-    inlineMenuProc(inlineMenuWindow, message,
-        message == WM_MOUSEMOVE ? MK_LBUTTON : 0, MAKELPARAM(screenPoint.x, screenPoint.y),
-        77, (DWORD_PTR)inlineActiveMenu);
-    return true;
-}
-
-static LRESULT CALLBACK menuPointerCallback(int code, WPARAM w, LPARAM l) {
-    if (code == HC_ACTION) {
-        MOUSEHOOKSTRUCT* pointer = (MOUSEHOOKSTRUCT*)l;
-        UINT message = (UINT)w;
-        if (message == WM_NCLBUTTONDOWN) message = WM_LBUTTONDOWN;
-        if (message == WM_NCLBUTTONUP) message = WM_LBUTTONUP;
-        if (message == WM_NCMOUSEMOVE) message = WM_MOUSEMOVE;
-        if (handleInlinePointer(message, pointer->pt)) return 1;
-    }
-    return CallNextHookEx(menuPointerHook, code, w, l);
-}
-
-static LRESULT CALLBACK menuMessageCallback(int code, WPARAM w, LPARAM l) {
-    if (code == MSGF_MENU) {
-        MSG* message = (MSG*)l;
-        if (handleInlinePointer(message->message, message->pt)) return 1;
-    }
-    return CallNextHookEx(menuMessageHook, code, w, l);
-}
-
-static void CALLBACK inlineMenuTimer(HWND hwnd, UINT msg, UINT_PTR timer, DWORD time) {
-    (void)hwnd; (void)msg; (void)timer; (void)time;
-    if (appContext)
-        EnumThreadWindows(GetCurrentThreadId(), attachInlineMenus, (LPARAM)appContext);
-}
-
-static void drawInlineMenu(DRAWITEMSTRUCT* draw, MenuItemData* item) {
-    RECT rect = draw->rcItem;
-    HGDIOBJ font = SelectObject(draw->hDC, uiFont);
-    SetBkMode(draw->hDC, TRANSPARENT);
-    FillRect(draw->hDC, &rect, alphaDarkBrush);
-    if (inlineAction(item->id) && (draw->itemState & ODS_SELECTED))
-        paintTrayCard(draw->hDC, rect, UI_MENU_HOVER, UI_MENU_HOVER);
-    if (item->id == ID_INLINE_ALPHA) {
-        WCHAR value[80];
-        swprintf(value, 80, L"%s  %u", effectiveLanguage(appContext) == LANGUAGE_KOREAN ? L"불투명도" : L"Opacity",
-            (unsigned)getCurrentAlpha(appContext));
-        RECT title = rect; title.top += 12; title.bottom = title.top + 24;
-        SetTextColor(draw->hDC, UI_TEXT);
-        DrawTextW(draw->hDC, value, -1, &title, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-        RECT track = {(rect.left + rect.right) / 2 - 3, rect.top + 60,
-            (rect.left + rect.right) / 2 + 3, rect.bottom - 24};
-        paintTrayCard(draw->hDC, track, UI_BORDER, UI_BORDER);
-        int y = track.top + ((255 - getCurrentAlpha(appContext)) * (track.bottom - track.top)) / 195;
-        RECT active = track; active.top = y;
-        paintTrayCard(draw->hDC, active, UI_ACCENT, UI_ACCENT);
-        RECT knob = {track.left - 5, y - 8, track.right + 5, y + 8};
-        paintTrayCard(draw->hDC, knob, UI_TEXT, UI_TEXT);
-        RECT limit = rect;
-        limit.top += 38; limit.bottom = limit.top + 18;
-        SetTextColor(draw->hDC, UI_MUTED);
-        DrawTextW(draw->hDC, L"255", -1, &limit, DT_CENTER | DT_SINGLELINE);
-        limit.top = rect.bottom - 18; limit.bottom = rect.bottom;
-        DrawTextW(draw->hDC, L"60", -1, &limit, DT_CENTER | DT_SINGLELINE);
-    } else {
-        int action = inlineAction(item->id);
-        WCHAR shortcut[128];
-        DWORD modifiers = action == HOTKEY_ACTION_APPLY ? appContext->settings.applyModifiers :
-            action == HOTKEY_ACTION_RESTORE ? appContext->settings.restoreModifiers : appContext->settings.adjustModifiers;
-        RECT title = rect; title.left += 14; title.top += 8; title.bottom = title.top + 20;
-        RECT value = title; value.top += 24; value.bottom += 24;
-        SetTextColor(draw->hDC, UI_TEXT);
-        DrawTextW(draw->hDC, item->text, -1, &title, DT_SINGLELINE | DT_VCENTER);
-        shortcutToText(modifiers, tr(action == HOTKEY_ACTION_ADJUST ? STR_MOUSE_WHEEL : STR_MIDDLE_CLICK), shortcut, 128);
-        SetTextColor(draw->hDC, inlineRecordingAction == action ? UI_ACCENT : UI_MUTED);
-        DrawTextW(draw->hDC, inlineRecordingAction == action ? tr(action == HOTKEY_ACTION_ADJUST ? STR_HOLD_WHEEL : STR_HOLD_MIDDLE) : shortcut,
-            -1, &value, DT_SINGLELINE | DT_VCENTER);
-    }
-    SelectObject(draw->hDC, font);
-}
+#include "TrayMenu.inc"
 
 static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     App* self = appContext;
@@ -1247,39 +1016,10 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
     if (!self)
         return DefWindowProc(hwnd, msg, w, l);
 
-    if (msg == WM_INLINE_POINTER) {
-        if (!inlineMenuWindow || !IsWindowVisible(inlineMenuWindow) || !inlineActiveMenu) return 0;
-        POINT point = {(short)LOWORD(l), (short)HIWORD(l)};
-        ScreenToClient(inlineMenuWindow, &point);
-        inlineMenuProc(inlineMenuWindow, (UINT)w, w == WM_MOUSEMOVE ? MK_LBUTTON : 0,
-            MAKELPARAM(point.x, point.y), 77, (DWORD_PTR)inlineActiveMenu);
-        return 0;
-    }
 
-    if (msg == WM_TIMER && w == TRAY_MENU_TIMER_ID) {
-        EnumThreadWindows(GetCurrentThreadId(), attachInlineMenus, (LPARAM)self);
-        return 0;
-    }
-    if (msg == WM_INITMENUPOPUP) {
-        EnumThreadWindows(GetCurrentThreadId(), attachInlineMenus, (LPARAM)self);
-        return 0;
-    }
-    if (msg == WM_MENUSELECT) {
-        selectedInlineMenu = (HMENU)l;
-        selectedInlineItem = LOWORD(w);
-        return 0;
-    }
-    if (msg == WM_UNINITMENUPOPUP && (HMENU)w == inlineKeysMenu) {
-        inlineRecordingAction = HOTKEY_ACTION_NONE;
-        return 0;
-    }
-    if (msg == WM_INLINE_START) {
-        startInlineRecording(inlineMenuWindow, (UINT)w);
-        return 0;
-    }
-    if (msg == WM_TRAY_RECORD && inlineRecordingAction) {
+    if (msg == WM_TRAY_RECORD && recordingAction) {
         DWORD modifiers = (DWORD)w;
-        int action = inlineRecordingAction;
+        int action = recordingAction;
         if (!modifiers || action != (int)l || countHotkeyModifiers(modifiers) > HOTKEY_MAX_MODIFIERS) return 0;
         if ((action == HOTKEY_ACTION_APPLY && modifiers == self->settings.restoreModifiers) ||
             (action == HOTKEY_ACTION_RESTORE && modifiers == self->settings.applyModifiers)) {
@@ -1290,8 +1030,8 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         if (action == HOTKEY_ACTION_RESTORE) self->settings.restoreModifiers = modifiers;
         if (action == HOTKEY_ACTION_ADJUST) self->settings.adjustModifiers = modifiers;
         self->settings.save(&self->settings);
-        inlineRecordingAction = HOTKEY_ACTION_NONE;
-        RedrawWindow(inlineMenuWindow, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        recordingAction = HOTKEY_ACTION_NONE;
+        repaintTrayMenu();
         return 0;
     }
 
@@ -1313,8 +1053,6 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
 
             measure->itemWidth = item->separator ? 180 : size.cx + 72;
             measure->itemHeight = item->separator ? 11 : 32;
-            if (item->id == ID_INLINE_ALPHA) { measure->itemWidth = 180; measure->itemHeight = 240; }
-            if (inlineAction(item->id)) { measure->itemWidth = 320; measure->itemHeight = 64; }
             return true;
         }
     }
@@ -1324,10 +1062,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         item = (MenuItemData*)draw->itemData;
 
         if (draw->CtlType == ODT_MENU && item) {
-            if (item->id == ID_INLINE_ALPHA || inlineAction(item->id))
-                drawInlineMenu(draw, item);
-            else
-                drawTrayMenuItem(draw, item);
+            drawTrayMenuItem(draw, item, 1);
             return true;
         }
     }
@@ -1349,13 +1084,25 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         return 0;
     }
 
-    if (msg == WM_TRAY && isTrayContextMenu(l)) {
+    if (msg == WM_TRAY && isTrayContextMenu(self, l)) {
+        // Explorer still owns the initiating click here. Let its notification
+        // return before transferring foreground/capture to our menu.
+        if (activeTrayMenu || trayMenuPending) return 0;
+        // Read the cursor in the same DPI coordinate space used to position
+        // our windows. Explorer's packed v4 coordinates can use another scale.
+        GetCursorPos(&trayMenuPoint);
+        trayMenuPending = PostMessage(hwnd, WM_OPEN_TRAY_MENU, 0, 0) != FALSE;
+        return 0;
+    }
+    if (msg == WM_OPEN_TRAY_MENU) {
+        if (!trayMenuPending || activeTrayMenu) return 0;
+        trayMenuPending = false;
         HMENU root = CreatePopupMenu();
         HMENU setting = CreatePopupMenu();
         HMENU preset  = CreatePopupMenu();
         HMENU language = CreatePopupMenu();
-        inlineAlphaMenu = CreatePopupMenu();
-        inlineKeysMenu = CreatePopupMenu();
+        HMENU alphaEditor = CreatePopupMenu();
+        HMENU keysEditor = CreatePopupMenu();
         HBRUSH menuBrush = CreateSolidBrush(UI_MENU_BG);
         MENUINFO menuInfo = {0};
         LanguageMode displayLanguage = effectiveLanguage(self);
@@ -1369,13 +1116,12 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         SetMenuInfo(setting, &menuInfo);
         SetMenuInfo(preset, &menuInfo);
         SetMenuInfo(language, &menuInfo);
-        SetMenuInfo(inlineAlphaMenu, &menuInfo);
-        SetMenuInfo(inlineKeysMenu, &menuInfo);
-        appendDarkMenu(inlineAlphaMenu, MF_STRING, ID_INLINE_ALPHA, L"", false, false);
-        appendDarkMenu(inlineKeysMenu, MF_STRING, ID_INLINE_APPLY, tr(STR_HOTKEY_APPLY), false, false);
-        appendDarkMenu(inlineKeysMenu, MF_STRING, ID_INLINE_RESTORE, tr(STR_HOTKEY_RESTORE), false, false);
-        appendDarkMenu(inlineKeysMenu, MF_STRING, ID_INLINE_ADJUST, tr(STR_HOTKEY_ADJUST), false, false);
-
+        SetMenuInfo(alphaEditor, &menuInfo);
+        SetMenuInfo(keysEditor, &menuInfo);
+        appendDarkMenu(alphaEditor, MF_STRING, ID_PANEL_ALPHA, L"", false, false);
+        appendDarkMenu(keysEditor, MF_STRING, ID_PANEL_APPLY, tr(STR_HOTKEY_APPLY), false, false);
+        appendDarkMenu(keysEditor, MF_STRING, ID_PANEL_RESTORE, tr(STR_HOTKEY_RESTORE), false, false);
+        appendDarkMenu(keysEditor, MF_STRING, ID_PANEL_ADJUST, tr(STR_HOTKEY_ADJUST), false, false);
         appendDarkMenu(root, MF_STRING | MF_DISABLED, 0, tr(STR_APP_NAME), false, false);
         appendDarkMenu(root, MF_STRING | MF_DISABLED, 0, tr(STR_LICENSE), false, false);
         appendDarkSeparator(root);
@@ -1383,7 +1129,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         appendDarkMenu(setting, MF_STRING, ID_SETTING_EXPLORER, tr(STR_EXPLORER_AUTO), self->settings.explorerAuto, false);
         appendDarkMenu(setting, MF_STRING, ID_SETTING_POPUPS, tr(STR_POPUP_TRANSPARENCY), self->settings.popupTransparency, false);
         appendDarkMenu(setting, MF_STRING, ID_SETTING_STARTUP, tr(STR_RUN_AT_STARTUP), self->settings.startupEnabled, false);
-        appendDarkMenu(setting, MF_POPUP, (UINT_PTR)inlineKeysMenu, tr(STR_HOTKEYS), false, true);
+        appendDarkMenu(setting, MF_POPUP, (UINT_PTR)keysEditor, tr(STR_HOTKEYS), false, true);
         (void)displayLanguage;
         appendDarkMenu(language, MF_STRING, ID_LANG_SYSTEM, tr(STR_LANGUAGE_SYSTEM), self->settings.language == LANGUAGE_SYSTEM, false);
         appendDarkMenu(language, MF_STRING, ID_LANG_ENGLISH, tr(STR_LANGUAGE_ENGLISH), self->settings.language == LANGUAGE_ENGLISH, false);
@@ -1395,7 +1141,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         appendDarkMenu(preset, MF_STRING, ID_PRESET_SOFT, tr(STR_PRESET_SOFT), self->settings.preset == PRESET_SOFT, false);
         appendDarkMenu(preset, MF_STRING, ID_PRESET_GLASS, tr(STR_PRESET_GLASS), self->settings.preset == PRESET_GLASS, false);
         appendDarkMenu(preset, MF_STRING, ID_PRESET_GHOST, tr(STR_PRESET_GHOST), self->settings.preset == PRESET_GHOST, false);
-        appendDarkMenu(preset, MF_POPUP, (UINT_PTR)inlineAlphaMenu, tr(STR_CUSTOM_ALPHA), self->settings.preset == PRESET_CUSTOM, true);
+        appendDarkMenu(preset, MF_POPUP, (UINT_PTR)alphaEditor, tr(STR_CUSTOM_ALPHA), self->settings.preset == PRESET_CUSTOM, true);
 
         appendDarkMenu(setting, MF_POPUP, (UINT_PTR)preset, tr(STR_PRESET), false, true);
         appendDarkSeparator(setting);
@@ -1413,35 +1159,17 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
 
         POINT p;
         POINT statusPoint;
-        GetCursorPos(&p);
+        p = trayMenuPoint;
         SetForegroundWindow(hwnd);
 
-        menuPointerHook = SetWindowsHookEx(WH_MOUSE, menuPointerCallback, NULL, GetCurrentThreadId());
-        menuMessageHook = SetWindowsHookEx(WH_MSGFILTER, menuMessageCallback, NULL, GetCurrentThreadId());
-        CreateTimerQueueTimer(&menuOpacityTimer, NULL, menuOpacityTick, self,
-            0, 16, WT_EXECUTEDEFAULT);
-        SetTimer(hwnd, TRAY_MENU_TIMER_ID, 15, inlineMenuTimer);
-        UINT cmd = TrackPopupMenu(root, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NOANIMATION, p.x, p.y, 0, hwnd, null);
-        KillTimer(hwnd, TRAY_MENU_TIMER_ID);
-        if (menuOpacityTimer) DeleteTimerQueueTimer(NULL, menuOpacityTimer, INVALID_HANDLE_VALUE);
-        menuOpacityTimer = NULL;
-        if (menuPointerHook) UnhookWindowsHookEx(menuPointerHook);
-        menuPointerHook = NULL;
-        if (menuMessageHook) UnhookWindowsHookEx(menuMessageHook);
-        menuMessageHook = NULL;
-        EnumThreadWindows(GetCurrentThreadId(), detachInlineMenus, 0);
-        inlineRecordingAction = HOTKEY_ACTION_NONE;
-        inlineDragging = false;
-        inlineMenuWindow = null;
-        inlineActiveMenu = null;
-        inlinePointerPressed = false;
-        selectedInlineMenu = null;
-        selectedInlineItem = 0;
+        UINT cmd = trackTrayContextMenu(root, p, hwnd);
+        NOTIFYICONDATAA focusData;
+        makeTrayIconData(self, &focusData);
+        Shell_NotifyIconA(NIM_SETFOCUS, &focusData);
         PostMessage(hwnd, WM_NULL, 0, 0);
         GetCursorPos(&statusPoint);
 
         DestroyMenu(root);
-        inlineAlphaMenu = inlineKeysMenu = null;
         DeleteObject(menuBrush);
 
         switch (cmd) {
@@ -1548,26 +1276,16 @@ static LRESULT CALLBACK keyboardHook(int code, WPARAM w, LPARAM l) {
     const boolean down = (w == WM_KEYDOWN || w == WM_SYSKEYDOWN);
     const boolean up   = (w == WM_KEYUP   || w == WM_SYSKEYUP);
 
-    if (down && inlineRecordingAction && k->vkCode == VK_ESCAPE) {
-        inlineRecordingAction = HOTKEY_ACTION_NONE;
-        if (inlineMenuWindow) InvalidateRect(inlineMenuWindow, NULL, false);
+    if (down && recordingAction && k->vkCode == VK_ESCAPE) {
+        recordingAction = HOTKEY_ACTION_NONE;
+        repaintTrayMenu();
         return 1;
     }
-    if (down && selectedInlineMenu && selectedInlineMenu == inlineKeysMenu && k->vkCode == VK_RETURN && inlineAction(selectedInlineItem)) {
-        SendMessage(self->trayWindow, WM_INLINE_START, selectedInlineItem, 0);
-        return 1;
-    }
-    if (down && selectedInlineMenu && selectedInlineMenu == inlineAlphaMenu && inlineMenuWindow &&
-        (k->vkCode == VK_UP || k->vkCode == VK_DOWN || k->vkCode == VK_HOME || k->vkCode == VK_END)) {
-        PostMessage(inlineMenuWindow, WM_KEYDOWN, k->vkCode, 0);
-        return 1;
-    }
-
     DWORD modifierKey = (k->vkCode == VK_CONTROL || k->vkCode == VK_LCONTROL || k->vkCode == VK_RCONTROL) ? HOTKEY_MOD_CTRL :
         (k->vkCode == VK_MENU || k->vkCode == VK_LMENU || k->vkCode == VK_RMENU) ? HOTKEY_MOD_ALT :
         (k->vkCode == VK_SHIFT || k->vkCode == VK_LSHIFT || k->vkCode == VK_RSHIFT) ? HOTKEY_MOD_SHIFT :
         (k->vkCode == VK_LWIN || k->vkCode == VK_RWIN) ? HOTKEY_MOD_WIN : 0;
-    if (modifierKey && ((down && inlineRecordingAction) || (recordedModifierKeys & modifierKey))) {
+    if (modifierKey && ((down && recordingAction) || (recordedModifierKeys & modifierKey))) {
         if (down) recordedModifierKeys |= modifierKey;
         if (up) recordedModifierKeys &= ~modifierKey;
         if (modifierKey == HOTKEY_MOD_CTRL) self->ctrlDown = down;
@@ -1646,48 +1364,22 @@ static LRESULT CALLBACK mouseHook(int code, WPARAM w, LPARAM l) {
 
     DWORD modifiers = getCurrentModifiers(self);
 
-    if (w == WM_MBUTTONUP && inlineMiddlePressed) {
-        inlineMiddlePressed = false;
+    if (w == WM_MBUTTONUP && recordingMiddlePressed) {
+        recordingMiddlePressed = false;
         return 1;
     }
 
-    if (menuMessageHook && (w == WM_LBUTTONDOWN || w == WM_LBUTTONUP))
-        EnumThreadWindows(GetCurrentThreadId(), attachInlineMenus, (LPARAM)self);
-
-    /* TrackPopupMenu consumes input before window dispatch: intercept interactive rows here. */
-    if (inlineActiveMenu && inlineMenuWindow && IsWindowVisible(inlineMenuWindow) &&
-        (w == WM_LBUTTONDOWN || w == WM_LBUTTONUP || (w == WM_MOUSEMOVE && inlinePointerPressed))) {
-        MSLLHOOKSTRUCT* pointer = (MSLLHOOKSTRUCT*)l;
-        boolean hit = inlinePointerPressed;
-        RECT windowRect;
-        GetWindowRect(inlineMenuWindow, &windowRect);
-        for (UINT i = 0; !hit && i < (inlineActiveMenu == inlineKeysMenu ? 3u : 1u); i++) {
-            RECT row;
-            if (GetMenuItemRect(self->trayWindow, inlineActiveMenu, i, &row) &&
-                row.left >= windowRect.left && row.right <= windowRect.right &&
-                PtInRect(&windowRect, pointer->pt) && PtInRect(&row, pointer->pt)) hit = true;
-        }
-        if (hit) {
-            if (w == WM_LBUTTONDOWN) inlinePointerPressed = true;
-            if (w == WM_LBUTTONUP) inlinePointerPressed = false;
-            // Handle before returning to the native menu loop. Posted owner
-            // messages can remain queued while TrackPopupMenu waits for input.
-            SendMessage(self->trayWindow, WM_INLINE_POINTER, w, MAKELPARAM(pointer->pt.x, pointer->pt.y));
-            return 1;
-        }
-    }
-
-    if (inlineRecordingAction) {
-        if ((w == WM_MBUTTONDOWN && inlineRecordingAction != HOTKEY_ACTION_ADJUST) ||
-            (w == WM_MOUSEWHEEL && inlineRecordingAction == HOTKEY_ACTION_ADJUST)) {
-            if (w == WM_MBUTTONDOWN) inlineMiddlePressed = true;
+    if (recordingAction) {
+        if ((w == WM_MBUTTONDOWN && recordingAction != HOTKEY_ACTION_ADJUST) ||
+            (w == WM_MOUSEWHEEL && recordingAction == HOTKEY_ACTION_ADJUST)) {
+            if (w == WM_MBUTTONDOWN) recordingMiddlePressed = true;
             if (modifiers & HOTKEY_MOD_WIN) self->winUsed = true;
-            SendMessage(self->trayWindow, WM_TRAY_RECORD, modifiers, inlineRecordingAction);
+            SendMessage(self->trayWindow, WM_TRAY_RECORD, modifiers, recordingAction);
             return 1;
         }
         return CallNextHookEx(null, code, w, l);
     }
-    if (inlineDragging) return CallNextHookEx(null, code, w, l);
+    if (activeTrayMenu || alphaDragging) return CallNextHookEx(null, code, w, l);
 
     if (modifiers == 0)
         return CallNextHookEx(null, code, w, l);
@@ -1762,8 +1454,7 @@ static void run(App* self) {
     self->mouseHook = SetWindowsHookEx(WH_MOUSE_LL, mouseHook, GetModuleHandle(NULL), 0);
 
     MSG msg;
-    while (GetMessage(&msg, null, 0, 0)) {
-
+    while (GetMessage(&msg, null, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessage(&msg);
     }
@@ -1798,6 +1489,7 @@ App new_App(void) {
         .winEventHook = null,
         .trayWindow = null,
         .trayIconAdded = false,
+        .trayIconV4 = false,
         .taskbarCreatedMessage = 0,
         .load = load,
         .run = run,
