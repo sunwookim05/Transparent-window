@@ -31,6 +31,7 @@ struct TrayMenuState {
 static TrayMenuState* activeTrayMenu = NULL;
 
 static void cancelTrayMenuHover(TrayMenuState* state) {
+    if (!state->hoverPending) return;
     state->hoverPending = false;
     if (state->count) KillTimer(state->popups[0].window, TRAY_MENU_HOVER_TIMER);
 }
@@ -59,8 +60,10 @@ static void repaintTrayMenu(void) {
 }
 
 static void saveMenuAlpha(int value) {
+    BYTE alpha = (BYTE)max(60, min(255, value));
+    if (appContext->settings.preset == PRESET_CUSTOM && appContext->settings.customAlpha == alpha) return;
     appContext->settings.preset = PRESET_CUSTOM;
-    appContext->settings.customAlpha = (BYTE)max(60, min(255, value));
+    appContext->settings.customAlpha = alpha;
     appContext->settings.save(&appContext->settings);
     appContext->applyExplorerAutoAll(appContext);
     repaintTrayMenu();
@@ -390,9 +393,10 @@ static LRESULT CALLBACK trayMenuProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         case WM_PAINT: {
             PAINTSTRUCT paint; HDC dc = BeginPaint(hwnd, &paint);
             RECT bounds; GetClientRect(hwnd, &bounds);
-            HBRUSH brush = CreateSolidBrush(UI_MENU_BG);
-            FillRect(dc, &bounds, brush); DeleteObject(brush);
-            brush = CreateSolidBrush(UI_BORDER); FrameRect(dc, &bounds, brush); DeleteObject(brush);
+            fillUiRect(dc, &bounds, UI_MENU_BG);
+            COLORREF oldColor = SetDCBrushColor(dc, UI_BORDER);
+            FrameRect(dc, &bounds, (HBRUSH)GetStockObject(DC_BRUSH));
+            SetDCBrushColor(dc, oldColor);
             for (int i = 0; i < popup->count; i++) {
                 DRAWITEMSTRUCT draw = {0}; draw.hDC = dc; draw.rcItem = popup->rows[i];
                 draw.itemState = i == popup->selected ? ODS_SELECTED : 0;

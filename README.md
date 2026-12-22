@@ -92,9 +92,10 @@ The update process is designed for the single-exe distribution model. The runnin
 This project uses GCC/MinGW and the Windows resource compiler.
 
 ```powershell
-windres res\app.rc -O coff -o build\app_res.o
-gcc src\main.c src\App.c src\Installer.c src\Updater.c src\Settings.c src\Transparency.c src\Tracker.c src\thread.c src\System.c src\Scanner.c src\console.c src\algorithm.c build\app_res.o -Iinc -o SystemTransparency.exe -mwindows -luser32 -lshell32 -lcomctl32 -lpsapi -lwinhttp -lshlwapi -ldwmapi -Wall -Wextra
+.\build.ps1
 ```
+
+The build links only the application's modules. Standalone utility modules are retained in the repository but excluded from the tray executable. To keep an existing executable, pass `-OutputPath build/SystemTransparency.check.exe`.
 
 ## Notes
 

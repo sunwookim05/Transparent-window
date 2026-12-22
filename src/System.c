@@ -3,20 +3,17 @@
 
 void print(const string format, ...) {
     va_list ap;
-    char buf[4096];
     va_start(ap, format);
-    vsprintf(buf, format, ap);
+    vfprintf(stdout, format, ap);
     va_end(ap);
-    fprintf(stdout, "%s", buf);
 }
 
 void println(const string format, ...) {
     va_list ap;
-    char buf[4096];
     va_start(ap, format);
-    vsprintf(buf, format, ap);
+    vfprintf(stdout, format, ap);
     va_end(ap);
-    fprintf(stdout, "%s\n", buf);
+    fputc('\n', stdout);
 }
 
 SYSTEM System = {

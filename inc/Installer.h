@@ -4,7 +4,7 @@
 #define __INSTALLER_H
 
 #define APP_NAME "SystemTransparency"
-#define APP_VERSION "1.1.16"
+#define APP_VERSION "1.1.17"
 #define APP_REG_KEY "Software\\SystemTransparency"
 #define APP_TASK_NAME "SystemTransparency"
 #define APP_EXE_NAME "SystemTransparency.exe"

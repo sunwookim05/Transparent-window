@@ -81,22 +81,19 @@ void setWindowTitle(const string title) {
 
 void printfXY(int x, int y, const string format, ...) {
     va_list ap;
-    char buf[4096];
     va_start(ap, format);
-    vsprintf(buf, format, ap);
-    va_end(ap);
     setCursorPos(x, y);
-    fprintf(stdout, "%s", buf);
+    vfprintf(stdout, format, ap);
+    va_end(ap);
 }
 
 void printlnXY(int x, int y, const string format, ...) {
     va_list ap;
-    char buf[4096];
     va_start(ap, format);
-    vsprintf(buf, format, ap);
-    va_end(ap);
     setCursorPos(x, y);
-    fprintf(stdout, "%s\n", buf);
+    vfprintf(stdout, format, ap);
+    va_end(ap);
+    fputc('\n', stdout);
 }
 
 #ifndef _WIN32
@@ -138,4 +135,4 @@ Console new_Console(void) {
         .printlnXY = printlnXY,
         .kbhit = kbhit
     };
-} 
+}

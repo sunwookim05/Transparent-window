@@ -35,6 +35,7 @@ static BYTE getWindowAlpha(Transparency* self, HWND hwnd) {
 }
 
 static boolean apply(Transparency* self, HWND hwnd, BYTE alpha) {
+    (void)self;
     if (!IsWindow(hwnd)) return false;
 
     LONG ex = GetWindowLong(hwnd, GWL_EXSTYLE);
@@ -46,7 +47,7 @@ static boolean apply(Transparency* self, HWND hwnd, BYTE alpha) {
         BYTE currentAlpha;
         DWORD flags;
         if (GetLayeredWindowAttributes(hwnd, NULL, &currentAlpha, &flags) &&
-            (flags & LWA_ALPHA) && self->getWindowAlpha(self, hwnd) == alpha)
+            (flags & LWA_ALPHA) && currentAlpha == alpha)
             return true;
     }
 

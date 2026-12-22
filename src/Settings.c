@@ -36,47 +36,49 @@ static boolean validLanguage(DWORD language) {
     return language <= LANGUAGE_KOREAN;
 }
 
+static boolean readDword(HKEY key, const char* name, DWORD* value) {
+    DWORD type = 0;
+    DWORD size = sizeof(*value);
+    DWORD stored = 0;
+    if (RegQueryValueExA(key, name, NULL, &type, (BYTE*)&stored, &size) != ERROR_SUCCESS ||
+        type != REG_DWORD || size != sizeof(stored))
+        return false;
+    *value = stored;
+    return true;
+}
+
 static void load(Settings* self) {
     HKEY key;
-    DWORD size, type, val;
+    DWORD val;
 
     if (RegOpenKeyExA(HKEY_CURRENT_USER, "Software\\SystemTransparency", 0, KEY_READ, &key ) != ERROR_SUCCESS)
         return;
 
-    size = sizeof(DWORD);
-    if (RegQueryValueExA(key, "ExplorerAuto", NULL, &type, (BYTE*)&val, &size) == ERROR_SUCCESS)
+    if (readDword(key, "ExplorerAuto", &val) && val <= 1)
         self->explorerAuto = (boolean)val;
 
-    size = sizeof(DWORD);
-    if (RegQueryValueExA(key, "PopupTransparency", NULL, &type, (BYTE*)&val, &size) == ERROR_SUCCESS)
+    if (readDword(key, "PopupTransparency", &val) && val <= 1)
         self->popupTransparency = (boolean)val;
 
-    size = sizeof(DWORD);
-    if (RegQueryValueExA(key, "StartupEnabled", NULL, &type, (BYTE*)&val, &size) == ERROR_SUCCESS)
+    if (readDword(key, "StartupEnabled", &val) && val <= 1)
         self->startupEnabled = (boolean)val;
 
-    size = sizeof(DWORD);
-    if (RegQueryValueExA(key, "Preset", NULL, &type, (BYTE*)&val, &size) == ERROR_SUCCESS)
+    if (readDword(key, "Preset", &val) && val <= PRESET_CUSTOM)
         self->preset = (TransparencyPreset)val;
 
-    size = sizeof(DWORD);
-    if (RegQueryValueExA(key, "CustomAlpha", NULL, &type, (BYTE*)&val, &size) == ERROR_SUCCESS)
+    if (readDword(key, "CustomAlpha", &val) && val >= 60 && val <= 255)
         self->customAlpha = (BYTE)val;
 
-    size = sizeof(DWORD);
-    if (RegQueryValueExA(key, "ApplyModifiers", NULL, &type, (BYTE*)&val, &size) == ERROR_SUCCESS && validModifiers(val))
+    if (readDword(key, "ApplyModifiers", &val) && validModifiers(val))
         self->applyModifiers = val;
 
-    size = sizeof(DWORD);
-    if (RegQueryValueExA(key, "RestoreModifiers", NULL, &type, (BYTE*)&val, &size) == ERROR_SUCCESS && validModifiers(val))
+    if (readDword(key, "RestoreModifiers", &val) && validModifiers(val))
         self->restoreModifiers = val;
 
-    size = sizeof(DWORD);
-    if (RegQueryValueExA(key, "AdjustModifiers", NULL, &type, (BYTE*)&val, &size) == ERROR_SUCCESS && validModifiers(val))
+    if (readDword(key, "AdjustModifiers", &val) && validModifiers(val))
         self->adjustModifiers = val;
 
-    size = sizeof(DWORD);
-    if (RegQueryValueExA(key, "Language", NULL, &type, (BYTE*)&val, &size) == ERROR_SUCCESS && validLanguage(val))
+    if (readDword(key, "Language", &val) && validLanguage(val))
         self->language = (LanguageMode)val;
 
     RegCloseKey(key);

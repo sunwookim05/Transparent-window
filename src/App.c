@@ -528,11 +528,26 @@ static boolean createUninstallBatch(string currentExe, string installedExe) {
     return true;
 }
 
+static void fillUiRect(HDC dc, const RECT* rect, COLORREF color) {
+    COLORREF oldColor = SetDCBrushColor(dc, color);
+    FillRect(dc, rect, (HBRUSH)GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc, oldColor);
+}
+
+static void drawUiShape(HDC dc, RECT rect, COLORREF fill, COLORREF border, int corner, boolean ellipse) {
+    HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(DC_BRUSH));
+    HGDIOBJ oldPen = SelectObject(dc, GetStockObject(DC_PEN));
+    COLORREF oldFill = SetDCBrushColor(dc, fill);
+    COLORREF oldBorder = SetDCPenColor(dc, border);
+    if (ellipse) Ellipse(dc, rect.left, rect.top, rect.right, rect.bottom);
+    else RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, corner, corner);
+    SetDCBrushColor(dc, oldFill);
+    SetDCPenColor(dc, oldBorder);
+    SelectObject(dc, oldPen);
+    SelectObject(dc, oldBrush);
+}
+
 static void drawDarkButton(DRAWITEMSTRUCT* draw, const WCHAR* label, boolean accent) {
-    HBRUSH brush;
-    HPEN pen;
-    HGDIOBJ oldBrush;
-    HGDIOBJ oldPen;
     RECT textRect = draw->rcItem;
     COLORREF background = (draw->itemState & ODS_SELECTED) ? UI_PANEL_HOVER : UI_PANEL;
     COLORREF border = accent ? UI_ACCENT : UI_BORDER;
@@ -540,15 +555,7 @@ static void drawDarkButton(DRAWITEMSTRUCT* draw, const WCHAR* label, boolean acc
     FillRect(draw->hDC, &draw->rcItem,
         alphaDarkBrush);
 
-    brush = CreateSolidBrush(background);
-    pen = CreatePen(PS_SOLID, 1, border);
-    oldBrush = SelectObject(draw->hDC, brush);
-    oldPen = SelectObject(draw->hDC, pen);
-    RoundRect(draw->hDC, draw->rcItem.left, draw->rcItem.top, draw->rcItem.right, draw->rcItem.bottom, 8, 8);
-    SelectObject(draw->hDC, oldPen);
-    SelectObject(draw->hDC, oldBrush);
-    DeleteObject(pen);
-    DeleteObject(brush);
+    drawUiShape(draw->hDC, draw->rcItem, background, border, 8, false);
 
     SetBkMode(draw->hDC, TRANSPARENT);
     SetTextColor(draw->hDC, UI_TEXT);
@@ -670,6 +677,8 @@ static boolean askConfirm(HWND owner, BYTE alpha) {
     WNDCLASSA wc = {0};
     HWND window;
     MSG msg;
+    boolean quit = false;
+    WPARAM quitCode = 0;
 
     confirmDialogOk = false;
     confirmDialogAlpha = alpha;
@@ -691,13 +700,21 @@ static boolean askConfirm(HWND owner, BYTE alpha) {
     EnableWindow(owner, false);
     ShowWindow(window, SW_SHOWNORMAL);
 
-    while (IsWindow(window) && GetMessage(&msg, null, 0, 0)) {
+    while (IsWindow(window)) {
+        int result = GetMessage(&msg, null, 0, 0);
+        if (result <= 0) {
+            confirmDialogOk = false;
+            if (!result) { quit = true; quitCode = msg.wParam; }
+            break;
+        }
         TranslateMessage(&msg);
         DispatchMessage(&msg);
     }
 
+    if (IsWindow(window)) DestroyWindow(window);
     EnableWindow(owner, true);
-    SetForegroundWindow(owner);
+    if (quit) PostQuitMessage((int)quitCode);
+    else SetForegroundWindow(owner);
 
     return confirmDialogOk;
 }
@@ -873,10 +890,6 @@ static void drawTrayMenuItem(DRAWITEMSTRUCT* draw, MenuItemData* item, int subme
     RECT rect = draw->rcItem;
     RECT fillRect = rect;
     RECT textRect = rect;
-    HBRUSH brush;
-    HPEN pen;
-    HGDIOBJ oldBrush;
-    HGDIOBJ oldPen;
     HGDIOBJ oldFont = null;
     boolean selected = (draw->itemState & ODS_SELECTED) ? true : false;
     boolean disabled = (draw->itemState & ODS_DISABLED) ? true : false;
@@ -884,9 +897,7 @@ static void drawTrayMenuItem(DRAWITEMSTRUCT* draw, MenuItemData* item, int subme
     if (uiFont)
         oldFont = SelectObject(draw->hDC, uiFont);
 
-    brush = CreateSolidBrush(UI_MENU_BG);
-    FillRect(draw->hDC, &rect, brush);
-    DeleteObject(brush);
+    fillUiRect(draw->hDC, &rect, UI_MENU_BG);
 
     if (item->separator) {
         RECT line = rect;
@@ -894,9 +905,7 @@ static void drawTrayMenuItem(DRAWITEMSTRUCT* draw, MenuItemData* item, int subme
         line.right -= 14;
         line.top += (line.bottom - line.top) / 2;
         line.bottom = line.top + 1;
-        brush = CreateSolidBrush(UI_BORDER);
-        FillRect(draw->hDC, &line, brush);
-        DeleteObject(brush);
+        fillUiRect(draw->hDC, &line, UI_BORDER);
         if (oldFont)
             SelectObject(draw->hDC, oldFont);
         return;
@@ -904,15 +913,7 @@ static void drawTrayMenuItem(DRAWITEMSTRUCT* draw, MenuItemData* item, int subme
 
     if (selected && !disabled) {
         InflateRect(&fillRect, -5, -3);
-        brush = CreateSolidBrush(UI_MENU_HOVER);
-        pen = CreatePen(PS_SOLID, 1, UI_MENU_HOVER);
-        oldBrush = SelectObject(draw->hDC, brush);
-        oldPen = SelectObject(draw->hDC, pen);
-        RoundRect(draw->hDC, fillRect.left, fillRect.top, fillRect.right, fillRect.bottom, 8, 8);
-        SelectObject(draw->hDC, oldPen);
-        SelectObject(draw->hDC, oldBrush);
-        DeleteObject(pen);
-        DeleteObject(brush);
+        drawUiShape(draw->hDC, fillRect, UI_MENU_HOVER, UI_MENU_HOVER, 8, false);
     }
 
     if (item->checked) {
@@ -922,15 +923,7 @@ static void drawTrayMenuItem(DRAWITEMSTRUCT* draw, MenuItemData* item, int subme
         mark.top += 10;
         mark.bottom = mark.top + 12;
 
-        brush = CreateSolidBrush(UI_ACCENT);
-        pen = CreatePen(PS_SOLID, 1, UI_ACCENT);
-        oldBrush = SelectObject(draw->hDC, brush);
-        oldPen = SelectObject(draw->hDC, pen);
-        Ellipse(draw->hDC, mark.left, mark.top, mark.right, mark.bottom);
-        SelectObject(draw->hDC, oldPen);
-        SelectObject(draw->hDC, oldBrush);
-        DeleteObject(pen);
-        DeleteObject(brush);
+        drawUiShape(draw->hDC, mark, UI_ACCENT, UI_ACCENT, 0, true);
     }
 
     SetBkMode(draw->hDC, TRANSPARENT);
@@ -993,15 +986,7 @@ static void CALLBACK winEventCallback(HWINEVENTHOOK hook, DWORD event, HWND hwnd
 }
 
 static void paintTrayCard(HDC dc, RECT rect, COLORREF fill, COLORREF border) {
-    HBRUSH brush = CreateSolidBrush(fill);
-    HPEN pen = CreatePen(PS_SOLID, 1, border);
-    HGDIOBJ oldBrush = SelectObject(dc, brush);
-    HGDIOBJ oldPen = SelectObject(dc, pen);
-    RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, 14, 14);
-    SelectObject(dc, oldPen);
-    SelectObject(dc, oldBrush);
-    DeleteObject(pen);
-    DeleteObject(brush);
+    drawUiShape(dc, rect, fill, border, 14, false);
 }
 
 #include "TrayMenu.inc"
@@ -1362,12 +1347,16 @@ static LRESULT CALLBACK mouseHook(int code, WPARAM w, LPARAM l) {
     if (!self || code != HC_ACTION || self->shuttingDown)
         return CallNextHookEx(null, code, w, l);
 
-    DWORD modifiers = getCurrentModifiers(self);
-
     if (w == WM_MBUTTONUP && recordingMiddlePressed) {
         recordingMiddlePressed = false;
         return 1;
     }
+    // Most low-level hook traffic is movement. Only these two events can
+    // perform an action; avoid keyboard sampling and window lookup otherwise.
+    if (w != WM_MBUTTONDOWN && w != WM_MOUSEWHEEL)
+        return CallNextHookEx(null, code, w, l);
+
+    DWORD modifiers = getCurrentModifiers(self);
 
     if (recordingAction) {
         if ((w == WM_MBUTTONDOWN && recordingAction != HOTKEY_ACTION_ADJUST) ||
@@ -1382,6 +1371,12 @@ static LRESULT CALLBACK mouseHook(int code, WPARAM w, LPARAM l) {
     if (activeTrayMenu || alphaDragging) return CallNextHookEx(null, code, w, l);
 
     if (modifiers == 0)
+        return CallNextHookEx(null, code, w, l);
+
+    if (w == WM_MOUSEWHEEL && !modifiersMatch(modifiers, self->settings.adjustModifiers))
+        return CallNextHookEx(null, code, w, l);
+    if (w == WM_MBUTTONDOWN && !modifiersMatch(modifiers, self->settings.applyModifiers) &&
+        !modifiersMatch(modifiers, self->settings.restoreModifiers))
         return CallNextHookEx(null, code, w, l);
 
     MSLLHOOKSTRUCT* m = (MSLLHOOKSTRUCT*)l;

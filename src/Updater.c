@@ -2,6 +2,7 @@
 #include <winhttp.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "Updater.h"
@@ -13,6 +14,7 @@
 typedef struct {
     string data;
     DWORD size;
+    size_t capacity;
 } HttpBuffer;
 
 static void updateLog(string message) {
@@ -72,18 +74,41 @@ static wchar_t* utf8ToWide(string text) {
 }
 
 static boolean appendHttpData(HttpBuffer* buffer, const void* data, DWORD size) {
-    string next;
-
-    next = (string)realloc(buffer->data, buffer->size + size + 1);
-    if (!next)
+    size_t current = buffer->size;
+    if (size > MAXDWORD - buffer->size || (size_t)size > SIZE_MAX - current)
         return false;
+    size_t required = current + (size_t)size;
+    if (required == SIZE_MAX)
+        return false;
+    required++; // Reserve the terminating NUL as well as the response bytes.
 
-    buffer->data = next;
-    memcpy(buffer->data + buffer->size, data, size);
+    if (required > buffer->capacity) {
+        size_t capacity = buffer->capacity ? buffer->capacity : 8192;
+        while (capacity < required) {
+            if (capacity > SIZE_MAX / 2) {
+                capacity = required;
+                break;
+            }
+            capacity *= 2;
+        }
+        string next = (string)realloc(buffer->data, capacity);
+        if (!next)
+            return false;
+        buffer->data = next;
+        buffer->capacity = capacity;
+    }
+    if (size) memcpy(buffer->data + buffer->size, data, size);
     buffer->size += size;
     buffer->data[buffer->size] = '\0';
 
     return true;
+}
+
+static void clearHttpBuffer(HttpBuffer* buffer) {
+    free(buffer->data);
+    buffer->data = null;
+    buffer->size = 0;
+    buffer->capacity = 0;
 }
 
 static boolean readResponse(HINTERNET request, HttpBuffer* buffer) {
@@ -93,11 +118,12 @@ static boolean readResponse(HINTERNET request, HttpBuffer* buffer) {
 
     buffer->data = null;
     buffer->size = 0;
+    buffer->capacity = 0;
 
     while (true) {
         available = 0;
         if (!WinHttpQueryDataAvailable(request, &available))
-            return false;
+            goto fail;
 
         if (available == 0)
             break;
@@ -106,19 +132,23 @@ static boolean readResponse(HINTERNET request, HttpBuffer* buffer) {
             DWORD toRead = min(available, sizeof(chunk));
 
             if (!WinHttpReadData(request, chunk, toRead, &read))
-                return false;
+                goto fail;
 
             if (read == 0)
                 break;
 
             if (!appendHttpData(buffer, chunk, read))
-                return false;
+                goto fail;
 
             available -= read;
         }
     }
 
     return buffer->data != null;
+
+fail:
+    clearHttpBuffer(buffer);
+    return false;
 }
 
 static boolean httpGet(const wchar_t* host, const wchar_t* path, HttpBuffer* buffer) {
@@ -303,9 +333,12 @@ static boolean httpDownloadUrl(string url, string outPath) {
 
     buffer.data = null;
     buffer.size = 0;
+    buffer.capacity = 0;
 
-    if (!httpGetUrl(url, &buffer))
+    if (!httpGetUrl(url, &buffer)) {
+        clearHttpBuffer(&buffer);
         return false;
+    }
 
     file = CreateFileA(outPath, GENERIC_WRITE, 0, null, CREATE_ALWAYS,
         FILE_ATTRIBUTE_NORMAL, null);
@@ -315,7 +348,7 @@ static boolean httpDownloadUrl(string url, string outPath) {
         CloseHandle(file);
     }
 
-    free(buffer.data);
+    clearHttpBuffer(&buffer);
 
     if (!ok)
         DeleteFileA(outPath);
@@ -471,6 +504,7 @@ static UpdateResult checkNow(Updater* self) {
 
     json.data = null;
     json.size = 0;
+    json.capacity = 0;
 
     updateLog("check started");
 
@@ -480,6 +514,7 @@ static UpdateResult checkNow(Updater* self) {
     }
 
     if (!httpGet(UPDATE_API_HOST, UPDATE_API_PATH, &json)) {
+        clearHttpBuffer(&json);
         updateLog("failed: latest api request");
         return UPDATE_FAILED;
     }

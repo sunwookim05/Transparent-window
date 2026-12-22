@@ -20,7 +20,8 @@ static boolean getInstallDir(string out, DWORD outSize) {
     if (SHGetFolderPathA(NULL, CSIDL_LOCAL_APPDATA, NULL, SHGFP_TYPE_CURRENT, localAppData) != S_OK)
         return false;
 
-    if (snprintf(out, outSize, "%s\\%s", localAppData, APP_NAME) < 0)
+    int length = snprintf(out, outSize, "%s\\%s", localAppData, APP_NAME);
+    if (length < 0 || (size_t)length >= outSize)
         return false;
 
     return true;
@@ -33,7 +34,8 @@ static boolean getInstalledExePath(Installer* self, string out, DWORD outSize) {
     if (!getInstallDir(installDir, sizeof(installDir)))
         return false;
 
-    if (snprintf(out, outSize, "%s\\%s", installDir, APP_EXE_NAME) < 0)
+    int length = snprintf(out, outSize, "%s\\%s", installDir, APP_EXE_NAME);
+    if (length < 0 || (size_t)length >= outSize)
         return false;
 
     return true;
@@ -43,10 +45,12 @@ static boolean pathsEqual(string a, string b) {
     char fullA[MAX_PATH];
     char fullB[MAX_PATH];
 
-    if (!GetFullPathNameA(a, sizeof(fullA), fullA, NULL))
+    DWORD length = GetFullPathNameA(a, sizeof(fullA), fullA, NULL);
+    if (!length || length >= sizeof(fullA))
         return false;
 
-    if (!GetFullPathNameA(b, sizeof(fullB), fullB, NULL))
+    length = GetFullPathNameA(b, sizeof(fullB), fullB, NULL);
+    if (!length || length >= sizeof(fullB))
         return false;
 
     return lstrcmpiA(fullA, fullB) == 0;
@@ -150,10 +154,12 @@ static boolean extractCertificate(string outPath, DWORD outSize) {
     if (!data || size == 0)
         return false;
 
-    if (!GetTempPathA(sizeof(tempPath), tempPath))
+    DWORD pathLength = GetTempPathA(sizeof(tempPath), tempPath);
+    if (!pathLength || pathLength >= sizeof(tempPath))
         return false;
 
-    if (snprintf(outPath, outSize, "%s%s.cer", tempPath, APP_NAME) < 0)
+    int length = snprintf(outPath, outSize, "%s%s.cer", tempPath, APP_NAME);
+    if (length < 0 || (size_t)length >= outSize)
         return false;
 
     file = CreateFileA(outPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
