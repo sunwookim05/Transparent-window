@@ -17,7 +17,7 @@ typedef enum {
 typedef struct {
     InputShareStatus status;
     InputShareError error;
-    BOOL enabled, controlling, receiving, pendingApproval, peerOnLeft;
+    BOOL enabled, controlling, receiving, pendingApproval, peerOnLeft, edgeSwitching;
     WCHAR localName[INPUT_SHARE_NAME], peerName[INPUT_SHARE_NAME];
     WCHAR pendingName[INPUT_SHARE_NAME], pendingAddress[64];
 } InputShareSnapshot;
@@ -29,6 +29,8 @@ void InputShare_enable(InputShare* self, BOOL enabled);
 BOOL InputShare_connect(InputShare* self, const WCHAR* computer);
 void InputShare_disconnect(InputShare* self);
 void InputShare_return(InputShare* self);
+void InputShare_setEdgeSwitching(InputShare* self, BOOL enabled);
+void InputShare_observeMouse(InputShare* self, WPARAM message, const MSLLHOOKSTRUCT* mouse);
 void InputShare_approve(InputShare* self, BOOL allow);
 void InputShare_position(InputShare* self, BOOL peerOnLeft);
 void InputShare_forget(InputShare* self);

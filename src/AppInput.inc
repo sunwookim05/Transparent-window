@@ -124,6 +124,7 @@ static LRESULT CALLBACK mouseHook(int code, WPARAM w, LPARAM l) {
     if (!self || code != HC_ACTION || self->shuttingDown)
         return CallNextHookEx(null, code, w, l);
 
+    InputShare_observeMouse(self->inputShare,w,(MSLLHOOKSTRUCT*)l);
     if (!recordingAction && !activeTrayMenu && InputShare_mouse(self->inputShare,w,(MSLLHOOKSTRUCT*)l)) return 1;
 
     if (w == WM_MBUTTONUP && recordingMiddlePressed) {

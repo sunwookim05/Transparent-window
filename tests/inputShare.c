@@ -6,13 +6,16 @@
 #include <windows.h>
 #include <assert.h>
 #include <stdio.h>
+#include "../inc/InputShare.h"
+static InputShare* volatile mockAnchorPeer;
+static void observeRecordedInput(const INPUT* input);
 static WCHAR shareTestRoot[256];
 static INPUT injected[1024];
 static LONG injectedCount;
 static UINT WINAPI recordInput(UINT count, LPINPUT input, int size) {
     assert(count == 1 && size == sizeof(INPUT));
     LONG index=InterlockedIncrement(&injectedCount)-1;
-    assert(index < 1024); injected[index]=*input; return 1;
+    assert(index < 1024); injected[index]=*input; observeRecordedInput(input); return 1;
 }
 #define SHARE_SETTINGS_KEY shareTestRoot
 #define SHARE_NO_FIREWALL
@@ -21,17 +24,29 @@ static SHORT WINAPI testKeyState(int key) { (void)key; return 0; }
 #define GetAsyncKeyState testKeyState
 #include "../src/InputShare.c"
 
+static void observeRecordedInput(const INPUT* input) {
+    InputShare* peer=mockAnchorPeer;
+    if (peer && input->type == INPUT_MOUSE && (input->mi.dwFlags & MOUSEEVENTF_ABSOLUTE)) {
+        MSLLHOOKSTRUCT event={0};
+        event.pt.x=peer->screen.left+(LONG)((LONGLONG)input->mi.dx*(peer->screen.right-peer->screen.left)/65536);
+        event.pt.y=peer->screen.top+(LONG)((LONGLONG)input->mi.dy*(peer->screen.bottom-peer->screen.top)/65536);
+        event.dwExtraInfo=input->mi.dwExtraInfo; event.flags=LLMHF_INJECTED;
+        InputShare_observeMouse(peer,WM_MOUSEMOVE,&event);
+    }
+}
+
 static void initTestPeer(InputShare* peer, const WCHAR* name) {
-    memset(peer,0,sizeof(*peer)); peer->enabled=TRUE;
+    memset(peer,0,sizeof(*peer)); peer->enabled=TRUE; peer->edgeSwitching=TRUE;
     peer->stop=CreateEventW(NULL,TRUE,FALSE,NULL); peer->wake=CreateEventW(NULL,FALSE,FALSE,NULL);
     peer->approvalEvent=CreateEventW(NULL,FALSE,FALSE,NULL); peer->screen=(RECT){0,0,1920,1080};
     lstrcpynW(peer->snapshot.localName,name,INPUT_SHARE_NAME);
     peer->abort=CreateEventW(NULL,TRUE,FALSE,NULL);
-    assert(peer->stop && peer->abort && peer->wake && peer->approvalEvent);
+    peer->anchorReady=CreateEventW(NULL,FALSE,FALSE,NULL);
+    assert(peer->stop && peer->abort && peer->wake && peer->approvalEvent && peer->anchorReady);
     assert(initializePacketQueue(peer));
 }
 static void closeTestPeer(InputShare* peer) {
-    CloseHandle(peer->stop); CloseHandle(peer->abort); CloseHandle(peer->wake); CloseHandle(peer->approvalEvent);
+    CloseHandle(peer->stop); CloseHandle(peer->abort); CloseHandle(peer->wake); CloseHandle(peer->approvalEvent); CloseHandle(peer->anchorReady);
     _aligned_free(peer->packetPool);
 }
 
@@ -46,29 +61,71 @@ typedef struct {
     InputShare* client;
 } ServerTest;
 
+static void toggleEdges(InputShare* peer) {
+    BOOL before=peer->edgeSwitching;
+    KBDLLHOOKSTRUCT key={.vkCode=VK_LCONTROL}; InputShare_keyboard(peer,WM_KEYDOWN,&key);
+    key.vkCode=VK_LMENU; InputShare_keyboard(peer,WM_SYSKEYDOWN,&key);
+    key.vkCode='E'; assert(InputShare_keyboard(peer,WM_KEYDOWN,&key));
+    assert(peer->edgeSwitching == !before);
+    for (int i=0;i<5;i++) assert(InputShare_keyboard(peer,WM_KEYDOWN,&key));
+    assert(peer->edgeSwitching == !before); /* Autorepeat must not toggle again. */
+    assert(InputShare_keyboard(peer,WM_KEYUP,&key));
+    key.vkCode=VK_LMENU; assert(!InputShare_keyboard(peer,WM_SYSKEYUP,&key));
+    key.vkCode=VK_LCONTROL; assert(!InputShare_keyboard(peer,WM_KEYUP,&key));
+    assert(!peer->edgeKeyDown && !peer->edgeModifiers);
+    assert(!peer->physicalKeys[VK_LCONTROL] && !peer->physicalKeys[VK_LMENU]);
+}
+
 static DWORD WINAPI driveSession(void* parameter) {
     ServerTest* test=parameter; InputShare* sender=test->client;
     ULONGLONG until=GetTickCount64()+10000;
     while ((!sender->connected || !test->peer.connected) && GetTickCount64() < until) Sleep(5);
     assert(sender->connected && test->peer.connected);
     assert(!sender->snapshot.peerOnLeft && test->peer.snapshot.peerOnLeft);
-    Sleep(750);
+    Sleep(750); mockAnchorPeer=sender;
     MSLLHOOKSTRUCT mouse={.pt={sender->screen.right-1,sender->screen.top+100}};
     assert(!InputShare_mouse(sender,WM_MOUSEMOVE,&mouse));
     until=GetTickCount64()+5000;
     while ((sender->control != 1 || test->peer.control != 2) && GetTickCount64() < until) Sleep(5);
     assert(sender->control == 1 && test->peer.control == 2);
+    POINT entry=test->peer.receivedPoint;
+    mouse.pt=(POINT){sender->anchor.x+40,sender->anchor.y-20};
+    assert(InputShare_mouse(sender,WM_MOUSEMOVE,&mouse));
+    mouse.pt=(POINT){sender->anchor.x-15,sender->anchor.y+30};
+    assert(InputShare_mouse(sender,WM_MOUSEMOVE,&mouse));
+    until=GetTickCount64()+5000;
+    while ((test->peer.receivedPoint.x != entry.x+25 || test->peer.receivedPoint.y != entry.y+10) && GetTickCount64() < until) Sleep(5);
+    assert(test->peer.receivedPoint.x == entry.x+25 && test->peer.receivedPoint.y == entry.y+10);
     KBDLLHOOKSTRUCT key={.vkCode='A',.scanCode=30};
     assert(InputShare_keyboard(sender,WM_KEYDOWN,&key));
     assert(InputShare_mouse(sender,WM_LBUTTONDOWN,&mouse));
     until=GetTickCount64()+5000;
     while ((!test->peer.heldKeys['A'].down || !test->peer.heldButtons) && GetTickCount64() < until) Sleep(5);
     assert(test->peer.heldKeys['A'].down && test->peer.heldButtons == 1);
-    InputShare_return(sender); assert(!sender->control);
+    toggleEdges(sender); assert(!sender->edgeSwitching && !sender->control);
     until=GetTickCount64()+5000;
     while ((sender->control || test->peer.control || test->peer.heldKeys['A'].down || test->peer.heldButtons) && GetTickCount64() < until) Sleep(5);
     assert(sender->connected && test->peer.connected && !sender->control && !test->peer.control);
     assert(!test->peer.heldKeys['A'].down && !test->peer.heldButtons);
+    sender->cooldown=0;
+    mouse.pt=(POINT){sender->screen.right-1,sender->screen.top+100};
+    assert(!InputShare_mouse(sender,WM_MOUSEMOVE,&mouse) && !sender->requestControl);
+    InputShare_setEdgeSwitching(&test->peer,FALSE);
+    toggleEdges(sender); assert(sender->edgeSwitching);
+    assert(!InputShare_mouse(sender,WM_MOUSEMOVE,&mouse));
+    until=GetTickCount64()+5000;
+    while (sender->requestControl && GetTickCount64() < until) Sleep(5);
+    assert(!sender->requestControl && !sender->control && !test->peer.control);
+    assert(sender->connected && test->peer.connected); /* Disabled receiver refused takeover. */
+    InputShare_setEdgeSwitching(&test->peer,TRUE); sender->cooldown=0;
+    assert(!InputShare_mouse(sender,WM_MOUSEMOVE,&mouse));
+    until=GetTickCount64()+5000;
+    while ((sender->control != 1 || test->peer.control != 2) && GetTickCount64() < until) Sleep(5);
+    assert(sender->control == 1 && test->peer.control == 2);
+    InputShare_return(sender);
+    until=GetTickCount64()+5000;
+    while ((sender->control || test->peer.control) && GetTickCount64() < until) Sleep(5);
+    assert(!sender->control && !test->peer.control);
     // Input already queued when a return happens must not drop the connection.
     assert(queuePacket(sender,sharePacket(SP_KEY,'X',45,0,0)));
     Sleep(100); assert(sender->connected && test->peer.connected && !test->peer.heldKeys['X'].down);
@@ -76,6 +133,7 @@ static DWORD WINAPI driveSession(void* parameter) {
     until=GetTickCount64()+5000;
     while ((sender->connected || test->peer.connected) && GetTickCount64() < until) Sleep(5);
     assert(!sender->connected && !test->peer.connected && !test->peer.heldKeys['A'].down && !test->peer.heldButtons);
+    mockAnchorPeer=NULL;
     return 0;
 }
 
@@ -199,6 +257,77 @@ static void checkInput(void) {
     closeTestPeer(&self);
 }
 
+static void checkMotion(void) {
+    injectedCount=0;
+    InputShare self; initTestPeer(&self,L"Motion");
+    self.screen=(RECT){-2560,-1440,1920,2160}; self.control=2;
+    self.receivedPoint=(POINT){-100,200};
+    const POINT steps[]={{13,-7},{-4,11},{-17,-8},{8,4}};
+    POINT expected=self.receivedPoint;
+    for (int i=0;i<100;i++) {
+        POINT step=steps[i%4]; expected.x+=step.x; expected.y+=step.y;
+        SharePacket packet=sharePacket(SP_MOVE,step.x,step.y,0,0);
+        assert(shareHandlePacket(&self,NULL,&packet));
+        assert(self.receivedPoint.x == expected.x && self.receivedPoint.y == expected.y);
+        INPUT* last=&injected[injectedCount-1];
+        assert(self.screen.left+(LONG)((LONGLONG)last->mi.dx*(self.screen.right-self.screen.left)/65536) == expected.x);
+        assert(self.screen.top+(LONG)((LONGLONG)last->mi.dy*(self.screen.bottom-self.screen.top)/65536) == expected.y);
+    }
+    self.enteredFromLeft=TRUE;
+    SharePacket packet=sharePacket(SP_MOVE,1000000,-1000000,0,0);
+    assert(shareHandlePacket(&self,NULL,&packet));
+    assert(self.receivedPoint.x == self.screen.right-1 && self.receivedPoint.y == self.screen.top);
+    self.enteredFromLeft=FALSE; packet=sharePacket(SP_MOVE,-1000000,1000000,0,0);
+    assert(shareHandlePacket(&self,NULL,&packet));
+    assert(self.receivedPoint.x == self.screen.left && self.receivedPoint.y == self.screen.bottom-1);
+    const LONG extents[]={1,1080,1440,1920,2160,2560,3840,4480,7680,15360};
+    for (unsigned i=0;i<sizeof(extents)/sizeof(*extents);i++) {
+        LONG extent=extents[i];
+        for (LONG pixel=0;pixel<extent;pixel++)
+            assert((LONGLONG)shareAbsoluteCoordinate(pixel,extent)*extent/65536 == pixel);
+    }
+    self.anchorPending=1; self.anchor=(POINT){0,0};
+    MSLLHOOKSTRUCT mouse={.pt={-100,400}};
+    InputShare_observeMouse(&self,WM_MOUSEMOVE,&mouse); assert(self.anchorPending);
+    mouse.dwExtraInfo=SHARE_INPUT_MARK;
+    InputShare_observeMouse(&self,WM_LBUTTONDOWN,&mouse); assert(self.anchorPending);
+    InputShare_observeMouse(&self,WM_MOUSEMOVE,&mouse);
+    assert(!self.anchorPending && self.anchor.x == -100 && self.anchor.y == 400);
+    assert(WaitForSingleObject(self.anchorReady,0) == WAIT_OBJECT_0);
+    closeTestPeer(&self);
+}
+
+static void checkPhysicalScreen(void) {
+    typedef HANDLE (WINAPI* SetDpiProc)(HANDLE);
+    typedef HANDLE (WINAPI* GetDpiProc)(void);
+    SetDpiProc set=(SetDpiProc)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetThreadDpiAwarenessContext");
+    GetDpiProc get=(GetDpiProc)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetThreadDpiAwarenessContext");
+    if (!set || !get) return;
+    RECT expected=shareScreen();
+    for (INT_PTR mode=-1;mode>=-4;mode--) {
+        HANDLE previous=set((HANDLE)mode); if (!previous) continue;
+        HANDLE before=get(); RECT actual=shareScreen();
+        assert(EqualRect(&actual,&expected) && get() == before); set(previous);
+    }
+}
+
+static void checkEdgePreference(void) {
+    InputShare self; initTestPeer(&self,L"Edges");
+    toggleEdges(&self); assert(!self.edgeSwitching);
+    DWORD value=1,size=sizeof(value);
+    assert(RegGetValueW(HKEY_CURRENT_USER,shareTestRoot,L"EdgeSwitching",RRF_RT_REG_DWORD,NULL,&value,&size) == ERROR_SUCCESS && !value);
+    self.thread=CreateEventW(NULL,FALSE,FALSE,NULL); assert(self.thread);
+    toggleEdges(&self); assert(self.edgeSwitching && self.saveSettings);
+    value=1; size=sizeof(value);
+    assert(RegGetValueW(HKEY_CURRENT_USER,shareTestRoot,L"EdgeSwitching",RRF_RT_REG_DWORD,NULL,&value,&size) == ERROR_SUCCESS && !value);
+    CloseHandle(self.thread); self.thread=NULL;
+    shareSaveEdges(&self);
+    InputShare* restored=InputShare_create(NULL,0); assert(restored && restored->edgeSwitching); InputShare_destroy(restored);
+    InputShare_setEdgeSwitching(&self,FALSE);
+    restored=InputShare_create(NULL,0); assert(restored && !restored->edgeSwitching); InputShare_destroy(restored);
+    closeTestPeer(&self);
+}
+
 int main(void) {
     _set_error_mode(_OUT_TO_STDERR);
     swprintf(shareTestRoot,256,L"Software\\SystemTransparency.Tests\\InputShare-%lu",GetCurrentProcessId());
@@ -218,8 +347,10 @@ int main(void) {
     runConnection(&receiver,&sender,4,TRUE);
     injectedCount=0;
     identityClose(&sender); identityClose(&receiver); identityClose(&untrusted); identityClose(&changed);
-    RegDeleteTreeW(HKEY_CURRENT_USER,shareTestRoot); WSACleanup();
+    WSACleanup();
     checkInput();
-    puts("Input sharing: real mutual TLS, first approval, remembered identity, rejection and changed identity, framing, input gating, loop prevention, emergency return, bounded queue, full-session edge takeover, input delivery, return with queued input, and disconnect key/button cleanup passed.");
+    checkMotion(); checkPhysicalScreen(); checkEdgePreference();
+    RegDeleteTreeW(HKEY_CURRENT_USER,shareTestRoot);
+    puts("Input sharing: mutual TLS, approval and identity checks, framing, input gating, loop prevention, emergency return, bounded queue, accumulated movement, physical DPI coordinates, negative monitor origins, pixel normalization, anchor acknowledgement, Ctrl+Alt+E autorepeat/modifier release, persisted edge preference, disabled-peer rejection and re-enabling without disconnect passed.");
     return 0;
 }

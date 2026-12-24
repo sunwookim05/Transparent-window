@@ -40,7 +40,7 @@ try {
     $destination = (Resolve-Path -LiteralPath $OutputDirectory).Path
     & windres res/app.rc -O coff -o build/dashboard.preview.res.o
     if ($LASTEXITCODE -ne 0) { throw 'Dashboard preview resource build failed.' }
-    & gcc tools/previewDashboard.c build/dashboard.preview.res.o src/Installer.c src/Updater.c src/Settings.c src/Transparency.c src/Tracker.c src/InputShare.c -Iinc `
+    & gcc tools/previewDashboard.c build/dashboard.preview.res.o src/Installer.c src/Updater.c src/Settings.c src/Transparency.c src/Tracker.c -Iinc `
         -o build/previewDashboard.exe -mwindows -luser32 -lgdi32 -lshell32 -lcomctl32 -lwinhttp -lshlwapi -ldwmapi -lole32 `
         -lws2_32 -liphlpapi -lsecur32 -lcrypt32 -lncrypt -Wall -Wextra -Werror
     if ($LASTEXITCODE -ne 0) { throw 'Dashboard preview build failed.' }
@@ -48,7 +48,7 @@ try {
     $helper = Start-Process ./build/previewDashboard.exe -WindowStyle Hidden -PassThru
     Start-Sleep -Milliseconds 1200
     $window = [DashboardCapture]::FindDashboard($helper.Id)
-    if (!$window) { throw 'Dashboard preview unavailable. Disable sharing before capturing its preview.' }
+    if (!$window) { throw 'Dashboard preview unavailable.' }
     [DashboardCapture]::ShowWindow($window,5) | Out-Null
     [DashboardCapture]::SetForegroundWindow($window) | Out-Null
     foreach ($language in @('ko','en')) {

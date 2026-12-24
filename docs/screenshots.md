@@ -16,6 +16,6 @@ The PNGs are screen captures, not mockups. Each before/after pair uses the same 
 
 ## Dashboard captures
 
-Run `./tools/captureDashboard.ps1` to build the production dashboard preview and capture English/Korean dashboard and PC-sharing views with Win32 PrintWindow. The preview keeps transparency edits in memory, does not install or update the app, and does not install input hooks. Start with PC sharing disabled; the helper refuses to start if sharing is already enabled. The script restores the previous foreground window and exits the helper after capture. The helper has a two-minute automatic exit.
+Run `./tools/captureDashboard.ps1 -OutputDirectory docs/images/1.2.1` to build the production dashboard preview and capture English/Korean dashboard and PC-sharing views with Win32 PrintWindow. The preview keeps transparency edits in memory, uses a separate temporary sharing configuration, does not install or update the app, and does not install input hooks. Existing sharing settings and connections remain in place. The script restores the previous foreground window and exits the helper after capture. The helper has a two-minute automatic exit.
 
 The PC-sharing screenshots show the actual disconnected configuration screen. They do not claim a connection to a second physical PC.

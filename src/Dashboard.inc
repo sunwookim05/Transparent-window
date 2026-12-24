@@ -23,6 +23,7 @@
 #define DASH_SHARE_ALLOW 3106
 #define DASH_SHARE_DENY 3107
 #define DASH_SHARE_RETURN 3108
+#define DASH_SHARE_EDGES 3109
 #define DASH_BG RGB(15,21,32)
 #define DASH_CARD RGB(24,33,47)
 #define DASH_EDGE RGB(43,56,75)
@@ -84,7 +85,8 @@ static void dashLayout(void) {
     for (int i=0;i<3;i++) dashPlace(DASH_KEY_BASE+i,204+i*((width-222)/3),546,(width-240)/3,66,home);
     dashPlace(DASH_RESET,20,646,150,36,home);
     dashPlace(DASH_UPDATE,184,646,150,36,home);
-    dashPlace(DASH_SHARE_ENABLE,20,24,width-40,28,!home);
+    dashPlace(DASH_SHARE_ENABLE,20,24,width/2-30,28,!home);
+    dashPlace(DASH_SHARE_EDGES,width/2+10,24,width/2-30,28,!home);
     dashPlace(DASH_SHARE_NAME,20,199,width-170,34,!home);
     dashPlace(DASH_SHARE_CONNECT,width-136,199,116,34,!home);
     dashPlace(DASH_SHARE_SIDE,20,261,210,220,!home);
@@ -112,6 +114,8 @@ static void dashCard(HDC dc,int x,int y,int width,int height) {
 static const WCHAR* dashShareStatus(const InputShareSnapshot* snapshot) {
     if (snapshot->controlling) return dashText(L"다른 PC를 조작하는 중",L"Controlling the other PC");
     if (snapshot->receiving) return dashText(L"다른 PC에서 이 PC를 조작하는 중",L"This PC is being controlled");
+    if (snapshot->status == SHARE_CONNECTED && !snapshot->edgeSwitching)
+        return dashText(L"연결됨 · 화면 경계 넘김 꺼짐 (Ctrl + Alt + E)",L"Connected · screen-edge switching is off (Ctrl + Alt + E)");
     if (snapshot->status == SHARE_FAILED) {
         switch (snapshot->error) {
             case SHARE_NAME_INVALID: return dashText(L"올바른 컴퓨터 이름을 입력하세요.",L"Enter a valid computer name.");
@@ -181,7 +185,7 @@ static void dashPaintContent(HDC dc) {
         dashWrite(dc,share.peerOnLeft ? peer : share.localName,a,dashboard.sectionFont,DASH_INK,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         dashWrite(dc,share.peerOnLeft ? share.localName : peer,b,dashboard.sectionFont,DASH_INK,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         dashWrite(dc,L"↔",dashRect(box+25,558,width-box*2-50,30),dashboard.titleFont,DASH_BLUE,DT_CENTER|DT_SINGLELINE);
-        dashWrite(dc,dashText(L"즉시 내 PC로 돌아오기: Ctrl + Alt + F12",L"Return to this PC instantly: Ctrl + Alt + F12"),dashRect(20,712,width-40,30),dashboard.smallFont,DASH_DIM,DT_SINGLELINE);
+        dashWrite(dc,dashText(L"경계 넘김 켜기/끄기: Ctrl + Alt + E   ·   비상 복귀: Ctrl + Alt + F12",L"Screen edges on/off: Ctrl + Alt + E   ·   Emergency return: Ctrl + Alt + F12"),dashRect(20,712,width-40,30),dashboard.smallFont,DASH_DIM,DT_SINGLELINE);
     }
 }
 
@@ -212,6 +216,7 @@ static void refreshDashboard(void) {
     }
     InputShareSnapshot share; InputShare_snapshot(app->inputShare,&share);
     SendMessageW(dashControl(DASH_SHARE_ENABLE),BM_SETCHECK,share.enabled ? BST_CHECKED : BST_UNCHECKED,0);
+    SendMessageW(dashControl(DASH_SHARE_EDGES),BM_SETCHECK,share.edgeSwitching ? BST_CHECKED : BST_UNCHECKED,0);
     SendMessageW(dashControl(DASH_SHARE_SIDE),CB_SETCURSEL,share.peerOnLeft ? 0 : 1,0);
     if (!dashboard.nameDirty && GetFocus() != dashControl(DASH_SHARE_NAME)) SetWindowTextW(dashControl(DASH_SHARE_NAME),share.peerName);
     EnableWindow(dashControl(DASH_SHARE_CONNECT),!share.pendingApproval && share.status != SHARE_CONNECTING);
@@ -264,6 +269,7 @@ static void dashBuildControls(void) {
     dashAdd(L"BUTTON",tr(STR_RESET_SETTINGS),BS_OWNERDRAW,DASH_RESET);
     dashAdd(L"BUTTON",tr(STR_CHECK_FOR_UPDATES),BS_OWNERDRAW,DASH_UPDATE);
     dashAdd(L"BUTTON",dashText(L"PC 간 키보드·마우스 공유 사용",L"Enable keyboard and mouse sharing"),BS_AUTOCHECKBOX,DASH_SHARE_ENABLE);
+    dashAdd(L"BUTTON",dashText(L"화면 경계 넘김 (Ctrl + Alt + E)",L"Screen edges (Ctrl + Alt + E)"),BS_AUTOCHECKBOX,DASH_SHARE_EDGES);
     dashAdd(L"EDIT",L"",ES_AUTOHSCROLL,DASH_SHARE_NAME);
     SendMessageW(dashControl(DASH_SHARE_NAME),EM_SETLIMITTEXT,INPUT_SHARE_NAME-1,0);
     SendMessageW(dashControl(DASH_SHARE_NAME),EM_SETCUEBANNER,TRUE,(LPARAM)L"DESKTOP-NAME");
@@ -386,6 +392,7 @@ static LRESULT CALLBACK dashboardProc(HWND window,UINT message,WPARAM w,LPARAM l
             if (id == DASH_SHARE_ALLOW) InputShare_approve(app->inputShare,TRUE);
             if (id == DASH_SHARE_DENY) InputShare_approve(app->inputShare,FALSE);
             if (id == DASH_SHARE_RETURN) InputShare_return(app->inputShare);
+            if (id == DASH_SHARE_EDGES) { InputShareSnapshot share; InputShare_snapshot(app->inputShare,&share); InputShare_setEdgeSwitching(app->inputShare,!share.edgeSwitching); }
             if ((id >= DASH_EXPLORER && id <= DASH_STARTUP) || id == DASH_RESET) app->settings.save(&app->settings);
             if (id == DASH_RESET) dashRebuildLabels(); else refreshDashboard();
             return 0;

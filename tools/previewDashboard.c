@@ -1,5 +1,12 @@
 /* Open the production dashboard for screenshots without running the installer,
  * updater or input hooks. Transparency edits are kept in memory. */
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <windows.h>
+static WCHAR previewShareRoot[256];
+#define SHARE_SETTINGS_KEY previewShareRoot
+#define SHARE_NO_FIREWALL
+#include "../src/InputShare.c"
 #include "../src/App.c"
 #define PREVIEW_CLASS L"SystemTransparency.Dashboard.Preview.Owner"
 #define WM_PREVIEW_PAGE (WM_APP+110)
@@ -21,9 +28,7 @@ int main(int argc,char** argv) {
         if (!strcmp(argv[1],"--close")) PostMessageW(owner,WM_CLOSE,0,0);
         return 0;
     }
-    DWORD enabled=0,size=sizeof(enabled);
-    if (RegGetValueW(HKEY_CURRENT_USER,L"Software\\SystemTransparency\\InputShare",L"Enabled",RRF_RT_REG_DWORD,NULL,&enabled,&size) == ERROR_SUCCESS && enabled)
-        return 3; /* Avoid changing an already enabled sharing session. */
+    swprintf(previewShareRoot,256,L"Software\\SystemTransparency.Preview\\InputShare-%lu",GetCurrentProcessId());
     previewApp=new_App(); previewApp.settings.language=LANGUAGE_KOREAN;
     previewApp.settings.save=previewSave; previewApp.applyExplorerAutoAll=previewWindows;
     appContext=&previewApp;
@@ -40,6 +45,7 @@ int main(int argc,char** argv) {
         TranslateMessage(&message); DispatchMessageW(&message);
     }
     destroyDashboard(); InputShare_destroy(previewApp.inputShare);
+    RegDeleteTreeW(HKEY_CURRENT_USER,previewShareRoot);
     CloseHandle(shellWake); shellThread=shellWake=NULL;
     DestroyWindow(previewApp.trayWindow); previewApp.tracker.dispose(&previewApp.tracker); appContext=NULL;
     return 0;
