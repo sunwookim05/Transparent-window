@@ -171,6 +171,8 @@ static void uninstallApp(App* self, HWND owner) {
     if (!getInstalledExePath(installedExe, sizeof(installedExe)))
         lstrcpynA(installedExe, currentExe, sizeof(installedExe));
 
+    InputShare_destroy(self->inputShare); self->inputShare = null;
+    InputShare_removeInstallation();
     unregisterStartupTask();
     deleteCertificate();
     deleteSettings();

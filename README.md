@@ -2,7 +2,7 @@
 
 [English](https://github.com/sunwookim05/Transparent-window/blob/main/README.md) | [Korean](https://github.com/sunwookim05/Transparent-window/blob/main/translations/ko.md)
 
-System Transparency is a lightweight Windows tray utility that makes Explorer and selected system windows feel cleaner by applying adjustable transparency in real time.
+System Transparency is a lightweight Windows tray utility for adjustable transparency and sharing a keyboard and mouse between two PCs on the same local network.
 
 It is written in C with the Win32 API. The app is distributed as a single executable: on first run it can install itself into the user profile, register the required certificate, create a highest-privilege startup task, and keep itself updated from GitHub Releases.
 
@@ -16,6 +16,13 @@ It is written in C with the Win32 API. The app is distributed as a single execut
 
 ## Features
 
+- Left-click the tray icon to open a native dashboard with independent opacity cards, window presets, automatic modes, startup, language, and editable hotkeys.
+- Keyboard and mouse sharing between two PCs on the same local IPv4 network:
+  - enter the other computer's name; no secret key to type or copy
+  - approve the first request on the other PC; subsequent connections remember the approved identity
+  - cross the selected left/right screen edge to control the other PC, and cross back to return
+  - emergency return with `Ctrl + Alt + F12` or the dashboard's **Return to this PC** button
+  - automatic encrypted transport and release of held keys/buttons when a connection closes.
 - Automatic Explorer transparency for supported Windows Explorer and shell windows.
 - Manual transparency controls with configurable hotkeys:
   - default `Ctrl + Middle Click`: apply the selected preset to the active window.
@@ -69,7 +76,7 @@ The app then runs from the system tray and automatically starts on future logins
 
 ## Usage
 
-Right-click the tray icon to open the menu.
+Left-click the tray icon to open the dashboard. Right-click it for the existing compact menu.
 
 - Open `Setting > Preset > Custom Alpha` to adjust the vertical slider directly inside the submenu. Drag upward for more opacity or downward for more transparency. Changes save immediately; Up/Down adjust by one alpha step and Home/End select the endpoints.
 - Open `Setting > Hotkeys` and click a shortcut combination directly inside the submenu to record, then hold modifier keys and middle-click (Apply/Restore) or scroll (Adjust). Recordings save immediately. Duplicate Apply/Restore combinations are rejected. Click the combination again or press Escape to cancel recording.
@@ -90,6 +97,23 @@ Right-click the tray icon to open the menu.
 - `Open Log`: open the updater log file.
 
 Release history: [all versions](docs/releases/README.md).
+
+## Dashboard and PC sharing
+
+![Dashboard](docs/images/1.2.0/dashboard-en.png)
+![PC sharing settings](docs/images/1.2.0/pc-sharing-en.png)
+
+1. Run version **1.2.0 or later on both Windows PCs** and use a private network profile on the same local network.
+2. Left-click each tray icon, open **PC sharing**, and enable sharing.
+3. Enter the other PC's **computer name**, shown as **This PC** in its dashboard, then click **Connect**.
+4. On the other PC, review the requesting name/address and click **Allow sharing** once. There is no secret key to enter.
+5. Move across the selected screen edge to control the other PC. Cross back or press **Ctrl + Alt + F12** to return. Changing the left/right position reconnects and updates the opposite position on the other PC.
+
+Use **Disconnect** to end the current connection or **Forget saved PCs** to require approval again on this PC. The first version shares keyboard/mouse input for the signed-in desktop between two PCs. Clipboard/file transfer, the lock screen/UAC secure desktop, and IPv6-only networks are outside this version's scope.
+
+The app creates its device identity automatically with Windows cryptography and remembers approved peer certificates. When sharing is enabled it adds a TCP 49433 firewall rule restricted to the application, **private networks**, and **LocalSubnet**. Disabling sharing closes its listener and removes that rule. No network listener or identity is created while sharing has never been enabled.
+
+Validation includes real Windows TLS loopback connections and a complete input-sharing session with recorded input injection. A physical two-PC session still needs validation on the user's devices; see [1.2.0 notes](docs/releases/1.2.0.md).
 
 ## Screenshots
 

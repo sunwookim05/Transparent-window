@@ -2,6 +2,7 @@
 #include "Settings.h"
 #include "Transparency.h"
 #include "Tracker.h"
+#include "InputShare.h"
 
 #ifndef __APP_H
 #define __APP_H
@@ -10,6 +11,7 @@ typedef struct APP {
     Settings settings;
     Transparency transparency;
     Tracker tracker;
+    InputShare* inputShare;
 
     volatile boolean ctrlDown;
     volatile boolean altDown;

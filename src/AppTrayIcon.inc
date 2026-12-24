@@ -50,3 +50,9 @@ static boolean isTrayContextMenu(App* self, LPARAM l) {
     return l == WM_RBUTTONUP || l == WM_CONTEXTMENU ||
         event == WM_RBUTTONUP || event == WM_CONTEXTMENU;
 }
+
+static boolean isTrayDashboard(App* self, LPARAM l) {
+    UINT event=LOWORD(l);
+    if (self->trayIconV4 && HIWORD(l) != TRAY_ID) return false;
+    return event == NIN_SELECT || event == NIN_KEYSELECT || (!self->trayIconV4 && event == WM_LBUTTONUP);
+}

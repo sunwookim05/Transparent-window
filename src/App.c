@@ -40,6 +40,7 @@
 #define ID_SETTING_UNINSTALL 15
 #define ID_SETTING_LANGUAGE  16
 #define ID_SETTING_POPUPS    17
+#define ID_DASHBOARD         18
 
 #define ID_PRESET_SOLID     20
 #define ID_PRESET_SOFT      21
@@ -164,6 +165,7 @@ static void appendDarkSeparator(HMENU menu) {
 static DWORD getCurrentModifiers(App* self);
 #include "TrayMenu.inc"
 #include "AppInput.inc"
+#include "Dashboard.inc"
 
 static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     App* self = appContext;
@@ -174,6 +176,17 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
 
     if (!self)
         return DefWindowProc(hwnd, msg, w, l);
+
+    if (msg == WM_DASHBOARD_OPEN) { showDashboard(self,(int)w); return 0; }
+    if (msg == WM_SHARE_CHANGED) {
+        InputShareSnapshot share; InputShare_snapshot(self->inputShare,&share);
+        if (share.pendingApproval) showDashboard(self,1);
+        else refreshDashboard();
+        return 0;
+    }
+    if (msg == WM_TRAY && isTrayDashboard(self,l)) {
+        PostMessageW(hwnd,WM_DASHBOARD_OPEN,0,0); return 0;
+    }
 
 
     if (msg == WM_TRAY_RECORD && recordingAction) {
@@ -191,6 +204,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         self->settings.save(&self->settings);
         recordingAction = HOTKEY_ACTION_NONE;
         repaintTrayMenu();
+        refreshDashboard();
         return 0;
     }
 
@@ -309,6 +323,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         for (int i = 0; i < SHELL_AREA_COUNT; i++)
             appendShellAreaMenu(self, shell, (ShellArea)i, &menuInfo);
         appendDarkMenu(setting, MF_POPUP, (UINT_PTR)shell, tr(STR_SHELL), false, true);
+        appendDarkMenu(setting, MF_STRING, ID_DASHBOARD, dashText(L"대시보드 열기",L"Open Dashboard"), false, false);
         appendDarkSeparator(setting);
         appendDarkMenu(setting, MF_STRING, ID_SETTING_UNINSTALL, tr(STR_UNINSTALL), false, false);
         appendDarkMenu(root, MF_POPUP, (UINT_PTR)setting, tr(STR_SETTING), false, true);
@@ -343,6 +358,9 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
             setShellAlpha(self, (ShellArea)((cmd - ID_SHELL_PRESET_BASE) / ID_SHELL_PRESET_STRIDE), shellPresetAlpha(cmd));
         }
         switch (cmd) {
+            case ID_DASHBOARD:
+                showDashboard(self,0);
+                break;
             case 1:
                 ShellExecuteA(null, "open", "https://github.com/sunwookim05", null, null, SW_SHOWNORMAL);
                 break;
@@ -391,6 +409,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
 
             case ID_SETTING_RESET:
                 self->settings.reset(&self->settings);
+                InputShare_reset(self->inputShare);
                 self->settings.save(&self->settings);
                 registerStartupTask();
                 self->applyExplorerAutoAll(self);
@@ -430,6 +449,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
                 break;
 
         }
+        refreshDashboard();
         return 0;
     }
 
@@ -452,6 +472,7 @@ static void run(App* self) {
     RegisterClassA(&wc);
 
     self->trayWindow = CreateWindowA(wc.lpszClassName, "", WS_OVERLAPPED | WS_SYSMENU, 0, 0, 0, 0, null, null, wc.hInstance, null);
+    self->inputShare = InputShare_create(self->trayWindow,WM_SHARE_CHANGED);
 
     addTrayIcon(self);
     refreshShell(self);
@@ -466,6 +487,7 @@ static void run(App* self) {
 
     MSG msg;
     while (GetMessage(&msg, null, 0, 0) > 0) {
+        if (dashboard.window && IsWindowVisible(dashboard.window) && IsDialogMessageW(dashboard.window,&msg)) continue;
         TranslateMessage(&msg);
         DispatchMessage(&msg);
     }
@@ -480,6 +502,8 @@ static void run(App* self) {
     if (self->mouseHook) UnhookWindowsHookEx(self->mouseHook);
     if (self->foregroundEventHook) UnhookWinEvent(self->foregroundEventHook);
     // Waits for a thread, so not before the input hooks are gone.
+    destroyDashboard();
+    InputShare_destroy(self->inputShare); self->inputShare = null;
     stopShell();
 
     self->tracker.restoreAll(&self->tracker, &self->transparency);

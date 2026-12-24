@@ -18,10 +18,11 @@ try {
     # modules remain available in src but are not used by the tray application.
     $sources = @(
         'src/main.c', 'src/App.c', 'src/Installer.c', 'src/Updater.c',
-        'src/Settings.c', 'src/Transparency.c', 'src/Tracker.c'
+        'src/Settings.c', 'src/Transparency.c', 'src/Tracker.c', 'src/InputShare.c'
     )
     & gcc @sources $resourceObject -Iinc -o $OutputPath -mwindows `
-        -luser32 -lgdi32 -lshell32 -lcomctl32 -lwinhttp -lshlwapi -ldwmapi -lole32 -Wall -Wextra
+        -luser32 -lgdi32 -lshell32 -lcomctl32 -lwinhttp -lshlwapi -ldwmapi -lole32 `
+        -lws2_32 -liphlpapi -lsecur32 -lcrypt32 -lncrypt -Wall -Wextra
     if ($LASTEXITCODE -ne 0) { throw 'Application build failed.' }
 } finally {
     Pop-Location

@@ -5,7 +5,7 @@ Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
     $checks = @(
         'runUpdaterBuffer.ps1', 'runSettingsSupport.ps1', 'runSupportLifecycle.ps1',
-        'runTrackerLifecycle.ps1', 'runInstallerLifecycle.ps1', 'runShellHosts.ps1', 'runUpdateLifecycle.ps1'
+        'runTrackerLifecycle.ps1', 'runInstallerLifecycle.ps1', 'runShellHosts.ps1', 'runInputShare.ps1', 'runUpdateLifecycle.ps1'
     )
     foreach ($check in $checks) {
         $scriptPath = Join-Path $PSScriptRoot $check
@@ -19,7 +19,7 @@ try {
     }
     if ($IncludeGui) {
         if (![Environment]::UserInteractive) { throw 'GUI tests requested without an interactive Windows session.' }
-        foreach ($check in @('runCoreEfficiency.ps1', 'runShellMenu.ps1', 'runShellTap.ps1', 'runTrayPopup.ps1')) {
+        foreach ($check in @('runCoreEfficiency.ps1', 'runDashboard.ps1', 'runShellMenu.ps1', 'runShellTap.ps1', 'runTrayPopup.ps1')) {
             Write-Output "Running interactive $check"
             & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $check)
             if ($LASTEXITCODE -ne 0) { throw "Failed: $check" }
