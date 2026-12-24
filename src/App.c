@@ -114,6 +114,7 @@ static DWORD recordedModifierKeys = 0;
 static boolean recordingMiddlePressed = false;
 static boolean trayMenuPending = false;
 static POINT trayMenuPoint;
+static void refreshDashboard(void);
 
 
 typedef struct {

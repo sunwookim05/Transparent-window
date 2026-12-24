@@ -16,7 +16,7 @@ It is written in C with the Win32 API. The app is distributed as a single execut
 
 ## Features
 
-- Left-click the tray icon to open a native dashboard with independent opacity cards, window presets, automatic modes, startup, language, and editable hotkeys.
+- Left-click the tray icon for a minimal custom-frame window with **Transparency**, **PC sharing**, and **Settings** tabs. Its colors match the right-click menu, and the window itself follows Explorer's selected transparency.
 - Keyboard and mouse sharing between two PCs on the same local IPv4 network:
   - enter the other computer's name; no secret key to type or copy
   - approve the first request on the other PC; subsequent connections remember the approved identity
@@ -32,23 +32,23 @@ It is written in C with the Win32 API. The app is distributed as a single execut
   - default `Ctrl + Win + Mouse Wheel`: adjust the active window opacity step by step.
 - Dark owner-drawn tray menu with compact popup panels for common settings.
 - Optional popup/context menu transparency, enabled by default.
-- The app's own tray menu and submenus follow the selected opacity even when external popup transparency is disabled.
+- The settings window, tray menu and submenus follow the selected Explorer opacity, including live changes made from either interface.
 - Tray menu opacity is applied when the menu opens; hovering or clicking is not required.
 - English and Korean UI language support.
 - Transparency presets:
-  - `Solid`: 255
-  - `Soft`: 200
-  - `Glass`: 150
-  - `Ghost`: 80
-  - `Custom Alpha`: user-defined value from 60 to 255.
+  - `Solid`: 0% transparent
+  - `Soft`: 22% transparent
+  - `Glass`: 41% transparent
+  - `Ghost`: 69% transparent
+  - `Custom Alpha`: 0–76% for windows.
 - Custom Alpha submenu with:
   - dark UI
   - vertical draggable slider
-  - live alpha value (60–255) and immediate saving
+  - live percentage display and immediate saving
   - live updates to enabled Explorer and popup transparency targets.
 - Six independent system background controls on Windows 11: taskbar, hidden tray icons, Start/Search, notifications/calendar, quick settings, and the media card.
-  - Each has its own on/off switch, presets, and a live 0–255 opacity slider.
-  - Changing a preset or slider enables only that area; other areas keep their settings.
+  - Each has its own switch, presets, and a live 0–100% transparency slider.
+  - In the dashboard, turn the area on before adjusting its slider. Off rows show **Default** and retain their saved value. A right-click preset or slider enables only that area.
   - Backgrounds fade while icons, text, album art, and playback buttons remain visible.
   - Clear mode removes the target's XAML shadow as well as its background and border.
   - Existing shared shell settings migrate automatically to the separate controls.
@@ -80,7 +80,7 @@ The app then runs from the system tray and automatically starts on future logins
 
 Left-click the tray icon to open the dashboard. Right-click it for the existing compact menu.
 
-- Open `Setting > Preset > Custom Alpha` to adjust the vertical slider directly inside the submenu. Drag upward for more opacity or downward for more transparency. Changes save immediately; Up/Down adjust by one alpha step and Home/End select the endpoints.
+- Open `Setting > Preset > Custom Alpha` to adjust the vertical slider inside the submenu. Drag upward for less transparency or downward for more. The percentage also updates Explorer and the settings window immediately. Up/Down adjust by one alpha step and Home/End select the endpoints.
 - Open `Setting > Hotkeys` and click a shortcut combination directly inside the submenu to record, then hold modifier keys and middle-click (Apply/Restore) or scroll (Adjust). Recordings save immediately. Duplicate Apply/Restore combinations are rejected. Click the combination again or press Escape to cancel recording.
 - The context menu stays open while adjusting the slider and recording shortcuts. Click outside to dismiss the menu. Escape cancels recording first, then returns through the menu levels. No separate settings windows open.
 - Submenus prefer a consistent leftward cascade with a slight upward offset. Placement stays within the clicked monitor, and diagonal pointer travel preserves the submenu briefly instead of switching neighboring rows.
@@ -91,8 +91,8 @@ Left-click the tray icon to open the dashboard. Right-click it for the existing 
 - `Setting > Hotkeys`: record shortcut modifier keys inside the submenu.
 - `Setting > Language`: choose System default, English, or Korean.
 - `Setting > Preset`: choose the transparency level used by automatic mode and the apply-preset shortcut.
-- `Setting > Preset > Custom Alpha`: choose an opacity from 60 to 255 inside the submenu.
-- `Setting > System Backgrounds > [area]`: open **Taskbar**, **Hidden Tray Icons**, **Start / Search**, **Notifications / Calendar**, **Quick Settings**, or **Media Card**. Each submenu has **Enable Transparency**, five presets (**Clear** 0, **Ghost** 80, **Glass** 150, **Soft** 200, **Solid** 255), and **Custom Alpha** (0–255). Selecting an opacity enables only the chosen area. Turning it off restores the Windows appearance and remembers its opacity for next time.
+- `Setting > Preset > Custom Alpha`: choose a window transparency up to 76%.
+- `Setting > System Backgrounds > [area]`: open **Taskbar**, **Hidden Tray Icons**, **Start / Search**, **Notifications / Calendar**, **Quick Settings**, or **Media Card**. Each submenu has **Enable Transparency**, five presets (**Clear** 100%, **Ghost** 69%, **Glass** 41%, **Soft** 22%, **Solid** 0%), and **Custom Alpha** (0–100%). Selecting a value enables only that area. Turning it off restores the Windows appearance and remembers its value.
 - For example, set **Taskbar → Clear**, **Quick Settings → Solid**, and **Media Card → Ghost** to give each its own appearance.
 - `Setting > Uninstall`: remove the installed executable, startup task, app registry settings, and bundled certificate registration.
 - `Check for Updates`: manually check the latest GitHub Release.
@@ -102,8 +102,13 @@ Release history: [all versions](docs/releases/README.md).
 
 ## Dashboard and PC sharing
 
-![Dashboard](docs/images/1.2.2/dashboard-en.png)
-![PC sharing settings](docs/images/1.2.2/pc-sharing-en.png)
+The compact settings window has no standard Windows title bar. Drag its top bar to move, resize from an edge, and close with **×** or Escape to keep the tray app running. **Transparency** controls Explorer's shared window preset and six independent shell backgrounds; **Settings** contains automatic modes, startup, language, and shortcut recording. Both the window and right-click menu show transparency as a percentage: **0% opaque → 100% clear**. Window transparency is capped at 76%.
+
+The settings window itself uses the same opacity as Explorer. Moving the slider or choosing a preset in either interface updates the window, enabled Explorer targets, and open tray menu immediately. Existing saved alpha values are retained.
+
+![Minimal settings with independent values](docs/images/1.2.3/dashboard-values-en.png)
+![General settings and shortcuts](docs/images/1.2.3/settings-en.png)
+![PC sharing settings](docs/images/1.2.3/pc-sharing-en.png)
 
 1. Run version **1.2.2 or later on both Windows PCs** for the mouse-motion fixes, and use a private network profile on the same local network.
 2. Left-click each tray icon, open **PC sharing**, and enable sharing.
@@ -116,14 +121,14 @@ Version 1.2.2 sends Raw Input device deltas instead of subtracting cursor positi
 
 To change the shortcut, click **Record screen-edge shortcut** in PC sharing, or open **right-click → Setting → Hotkeys** and click the same recording row. Press the desired combination, then release all keys to save. Use at least two modifiers alone, or modifiers plus a regular key, such as `Ctrl + Shift + K`. Escape or clicking again cancels. The menu stays open while recording, and both interfaces display the same saved combination. The right-click Setting menu also has a **Screen-edge switching** toggle and **PC sharing settings** shortcut.
 
-![Right-click shortcut controls](docs/images/1.2.2/shortcut-menu-en.png)
-![Recording a screen-edge shortcut inside the menu](docs/images/1.2.2/shortcut-recording-en.png)
+![Right-click shortcut controls](docs/images/1.2.3/shortcut-menu-en.png)
+![Recording a screen-edge shortcut inside the menu](docs/images/1.2.3/shortcut-recording-en.png)
 
 Use **Disconnect** to end the current connection or **Forget saved PCs** to require approval again on this PC. The first version shares keyboard/mouse input for the signed-in desktop between two PCs. Clipboard/file transfer, the lock screen/UAC secure desktop, and IPv6-only networks are outside this version's scope.
 
 The app creates its device identity automatically with Windows cryptography and remembers approved peer certificates. When sharing is enabled it adds a TCP 49433 firewall rule restricted to the application, **private networks**, and **LocalSubnet**. Disabling sharing closes its listener and removes that rule. No network listener or identity is created while sharing has never been enabled.
 
-Validation includes real Windows TLS loopback connections, a complete input-sharing session with recorded input injection, Raw Input/no-drift regressions, and the production dashboard/right-click recorder on a private desktop. The mouse-motion fix still needs physical confirmation on the user's two PCs; see [1.2.2 notes](docs/releases/1.2.2.md).
+Validation includes real Windows TLS loopback connections, a complete input-sharing session with recorded input injection, Raw Input/no-drift regressions, and the production controls on a private desktop. UI tests cover shared Explorer/settings-window opacity, percentages, disabled rows, saved values, frameless dragging and recording. Physical mouse behavior still needs confirmation on the user's two PCs; see [1.2.3 notes](docs/releases/1.2.3.md).
 
 ## Screenshots
 

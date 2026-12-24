@@ -241,6 +241,8 @@ static void modifiersToText(DWORD modifiers, WCHAR* out, size_t outSize) {
         out[wcslen(out) - 3] = '\0';
 }
 
+static int transparencyPercent(BYTE alpha) { return ((255-(int)alpha)*100+127)/255; }
+
 static void shortcutToText(DWORD modifiers, const WCHAR* action, WCHAR* out, size_t outSize) {
     WCHAR modText[96];
     modifiersToText(modifiers, modText, sizeof(modText) / sizeof(modText[0]));

@@ -16,6 +16,8 @@ The PNGs are screen captures, not mockups. Each before/after pair uses the same 
 
 ## Dashboard captures
 
-Run `./tools/captureDashboard.ps1 -OutputDirectory docs/images/1.2.2` to build the production dashboard preview and capture eight English/Korean views: the dashboard, PC sharing, shortcut menu, and its recording state. The script captures the visible native windows from the screen; the shortcut menu uses the Solid preset for readability. The preview keeps transparency edits in memory, uses a separate temporary sharing configuration, does not install or update the app, and does not install input hooks. Existing sharing settings and connections remain in place. The script restores the previous foreground window and exits the helper after capture. The helper has a two-minute automatic exit.
+Run `./tools/captureDashboard.ps1 -OutputDirectory docs/images/1.2.3` to build the production preview and capture twelve English/Korean views: transparency with defaults, transparency with six example values, general settings, PC sharing, the shortcut menu, and recording. The custom settings window uses the shared Glass opacity, with a temporary neutral grid behind it so the window's own transparency is visible. The shortcut menu uses Solid for readability. The script captures the visible native windows from the screen.
+
+The preview keeps edits in memory, uses a separate temporary sharing configuration, does not install/update the app, and installs no input hooks. Example values are 100%, 69%, 41%, 22%, 0% and 50%, backed by the existing stored alpha values. Existing user settings and sharing connections remain in place. The script restores the previous foreground window and exits the helper and grid after capture; the helper has a two-minute automatic exit.
 
 The PC-sharing screenshots show the actual disconnected configuration screen. They do not claim a connection to a second physical PC.

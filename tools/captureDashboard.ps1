@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = 'docs/images/1.2.2')
+param([string]$OutputDirectory = 'docs/images/1.2.3')
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 Add-Type -AssemblyName System.Drawing
@@ -16,6 +16,7 @@ public static class DashboardCapture {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int command);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
     [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr h,IntPtr rect,IntPtr region,uint flags);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h,uint attribute,out Rectangle rect,int size);
     [StructLayout(LayoutKind.Sequential)] public struct Rectangle { public int Left,Top,Right,Bottom; }
@@ -32,6 +33,7 @@ public static class DashboardCapture {
 }
 '@
 function Save-NativeCapture([IntPtr]$Handle,[string]$Path,[switch]$FromScreen) {
+    if ($FromScreen) { [DashboardCapture]::SetWindowPos($Handle,[IntPtr](-1),0,0,0,0,0x53) | Out-Null }
     [DashboardCapture]::RedrawWindow($Handle,[IntPtr]::Zero,[IntPtr]::Zero,0x185) | Out-Null
     Start-Sleep -Milliseconds 120
     $rect = New-Object DashboardCapture+Rectangle
@@ -77,11 +79,16 @@ try {
     [DashboardCapture]::SetForegroundWindow($window) | Out-Null
     foreach ($language in @('ko','en')) {
         & ./build/previewDashboard.exe --language $language
-        foreach ($page in @(0,1)) {
+        foreach ($page in @(0,1,2)) {
             & ./build/previewDashboard.exe --page $page
             Start-Sleep -Milliseconds 400
-            $name = if ($page) { "pc-sharing-$language.png" } else { "dashboard-$language.png" }
+            $name = if ($page -eq 2) { "settings-$language.png" } elseif ($page -eq 1) { "pc-sharing-$language.png" } else { "dashboard-$language.png" }
             Save-NativeCapture $window (Join-Path $destination $name) -FromScreen
+            if ($page -eq 0) {
+                & ./build/previewDashboard.exe --example 1
+                Save-NativeCapture $window (Join-Path $destination "dashboard-values-$language.png") -FromScreen
+                & ./build/previewDashboard.exe --example 0
+            }
         }
         & ./build/previewDashboard.exe --shortcuts
         Start-Sleep -Milliseconds 400
@@ -94,7 +101,7 @@ try {
         & ./build/previewDashboard.exe --page 1
         Start-Sleep -Milliseconds 150
     }
-    Write-Output "Captured eight production dashboard/shortcut views in $destination"
+    Write-Output "Captured twelve production dashboard/settings/shortcut views in $destination"
 } finally {
     if ($helper -and !$helper.HasExited) { & ./build/previewDashboard.exe --close; $helper.WaitForExit(5000) | Out-Null }
     [DashboardCapture]::ShowWindow($originalWindow,9) | Out-Null

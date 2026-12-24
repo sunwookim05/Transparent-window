@@ -412,6 +412,7 @@ static void toggleShellArea(App* self, ShellArea area) {
     *setting = !*setting;
     self->settings.save(&self->settings);
     refreshShell(self);
+    refreshDashboard();
 }
 
 static void setShellAlpha(App* self, ShellArea area, int value) {
@@ -422,6 +423,7 @@ static void setShellAlpha(App* self, ShellArea area, int value) {
     *shellAreaAlpha(self, area) = alpha;
     self->settings.save(&self->settings);
     refreshShell(self);
+    refreshDashboard();
 }
 
 /* Each area owns a disjoint command range and its own slider ID. */

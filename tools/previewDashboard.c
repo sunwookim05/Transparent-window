@@ -13,10 +13,32 @@ static WCHAR previewShareRoot[256];
 #define WM_PREVIEW_LANGUAGE (WM_APP+111)
 #define WM_PREVIEW_SHORTCUTS (WM_APP+112)
 #define WM_PREVIEW_RECORD (WM_APP+113)
+#define WM_PREVIEW_EXAMPLE (WM_APP+114)
 static App previewApp;
+static HWND previewBackdrop;
+static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l) {
+    if (message == WM_PAINT) {
+        PAINTSTRUCT paint; HDC dc=BeginPaint(window,&paint); RECT bounds; GetClientRect(window,&bounds);
+        fillUiRect(dc,&bounds,RGB(45,45,49));
+        for (int x=0;x<bounds.right;x+=32) { RECT line={x,0,x+1,bounds.bottom}; fillUiRect(dc,&line,RGB(61,61,65)); }
+        for (int y=0;y<bounds.bottom;y+=32) { RECT line={0,y,bounds.right,y+1}; fillUiRect(dc,&line,RGB(61,61,65)); }
+        EndPaint(window,&paint); return 0;
+    }
+    if (message == WM_ERASEBKGND) return 1;
+    return DefWindowProcW(window,message,w,l);
+}
 static void previewSave(Settings* settings) { (void)settings; }
 static void previewWindows(App* app) { (void)app; }
 static LRESULT CALLBACK previewProc(HWND window,UINT message,WPARAM w,LPARAM l) {
+    if (message == WM_PREVIEW_EXAMPLE) {
+        if (w) {
+            const BYTE alphas[]={0,80,150,200,255,128};
+            for (int i=0;i<SHELL_AREA_COUNT;i++) { *shellAreaSetting(&previewApp,(ShellArea)i)=TRUE; *shellAreaAlpha(&previewApp,(ShellArea)i)=alphas[i]; }
+        } else {
+            LanguageMode language=previewApp.settings.language; previewApp.settings.reset(&previewApp.settings); previewApp.settings.language=language;
+        }
+        refreshDashboard(); return 0;
+    }
     if (message == WM_PREVIEW_PAGE) { if (activeTrayMenu) finishTrayMenu(0); showDashboard(&previewApp,(int)w); ShowWindow(dashboard.window,SW_SHOW); return 0; }
     if (message == WM_PREVIEW_SHORTCUTS) {
         TransparencyPreset previous=previewApp.settings.preset; previewApp.settings.preset=PRESET_SOLID;
@@ -41,6 +63,7 @@ int main(int argc,char** argv) {
         if (!strcmp(argv[1],"--close")) PostMessageW(owner,WM_CLOSE,0,0);
         if (!strcmp(argv[1],"--shortcuts")) PostMessageW(owner,WM_PREVIEW_SHORTCUTS,0,0);
         if (!strcmp(argv[1],"--record-shortcut")) SendMessageW(owner,WM_PREVIEW_RECORD,0,0);
+        if (!strcmp(argv[1],"--example") && argc > 2) SendMessageW(owner,WM_PREVIEW_EXAMPLE,atoi(argv[2]),0);
         return 0;
     }
     swprintf(previewShareRoot,256,L"Software\\SystemTransparency.Preview\\InputShare-%lu",GetCurrentProcessId());
@@ -54,12 +77,19 @@ int main(int argc,char** argv) {
     previewApp.inputShare=InputShare_create(previewApp.trayWindow,WM_SHARE_CHANGED);
     SetTimer(previewApp.trayWindow,999,120000,NULL);
     showDashboard(&previewApp,0); ShowWindow(dashboard.window,SW_SHOW);
+    WNDCLASSW backdrop={.lpfnWndProc=backdropProc,.hInstance=GetModuleHandle(NULL),.lpszClassName=L"SystemTransparency.Preview.Backdrop"}; RegisterClassW(&backdrop);
+    RECT frame; GetWindowRect(dashboard.window,&frame);
+    previewBackdrop=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST,backdrop.lpszClassName,L"",WS_POPUP,
+        frame.left-24,frame.top-24,frame.right-frame.left+48,frame.bottom-frame.top+48,NULL,NULL,backdrop.hInstance,NULL);
+    ShowWindow(previewBackdrop,SW_SHOWNOACTIVATE);
+    SetWindowPos(dashboard.window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW|SWP_NOACTIVATE);
     MSG message;
     while (GetMessageW(&message,NULL,0,0) > 0) {
         if (dashboard.window && IsDialogMessageW(dashboard.window,&message)) continue;
         TranslateMessage(&message); DispatchMessageW(&message);
     }
     destroyDashboard(); InputShare_destroy(previewApp.inputShare);
+    DestroyWindow(previewBackdrop);
     RegDeleteTreeW(HKEY_CURRENT_USER,previewShareRoot);
     CloseHandle(shellWake); shellThread=shellWake=NULL;
     DestroyWindow(previewApp.trayWindow); previewApp.tracker.dispose(&previewApp.tracker); appContext=NULL;
