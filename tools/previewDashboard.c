@@ -6,6 +6,7 @@
 static WCHAR previewShareRoot[256];
 #define SHARE_SETTINGS_KEY previewShareRoot
 #define SHARE_NO_FIREWALL
+#define SHARE_NO_CLIPBOARD
 #include "../src/InputShare.c"
 #include "../src/App.c"
 #define PREVIEW_CLASS L"SystemTransparency.Dashboard.Preview.Owner"
@@ -17,6 +18,8 @@ static WCHAR previewShareRoot[256];
 #define WM_PREVIEW_LAYOUT (WM_APP+115)
 #define WM_PREVIEW_ALPHA (WM_APP+116)
 #define WM_PREVIEW_GAMES (WM_APP+117)
+#define WM_PREVIEW_CLIPBOARD (WM_APP+118)
+#define WM_PREVIEW_CLIPBOARD_PROFILE (WM_APP+119)
 static App previewApp;
 static HWND previewBackdrop;
 static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l) {
@@ -33,6 +36,22 @@ static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l)
 static void previewSave(Settings* settings) { (void)settings; }
 static void previewWindows(App* app) { (void)app; }
 static LRESULT CALLBACK previewProc(HWND window,UINT message,WPARAM w,LPARAM l) {
+    if (message == WM_PREVIEW_CLIPBOARD_PROFILE) {
+        if (activeTrayMenu) finishTrayMenu(0);
+        InputShare_setClipboardSharing(previewApp.inputShare,2,TRUE,w != 2);
+        InputShare_selectComputer(previewApp.inputShare,w == 2 ? 2 : 1);
+        showDashboard(&previewApp,1); refreshDashboard(); return 0;
+    }
+    if (message == WM_PREVIEW_CLIPBOARD) {
+        RECT frame; GetWindowRect(dashboard.window,&frame); ShowWindow(dashboard.window,SW_HIDE);
+        InputShareSnapshot snapshot;InputShare_snapshot(previewApp.inputShare,&snapshot);int device=snapshot.selectedComputer;
+        InputShareComputer* pc=&snapshot.computers[device];HMENU options=CreatePopupMenu();resetMenuItems();
+        appendDarkMenu(options,MF_STRING|MF_DISABLED,0,pc->name,false,false);
+        appendDarkMenu(options,MF_STRING,ID_CLIPBOARD_BASE+device*8,dashTextSharing(),pc->textSharing,false);
+        appendDarkMenu(options,MF_STRING,ID_CLIPBOARD_BASE+device*8+1,dashFileSharing(),pc->fileSharing,false);
+        appendDarkMenu(options,MF_STRING|MF_DISABLED,ID_CLIPBOARD_BASE+device*8+2,dashText(L"전송 취소",L"Cancel transfer"),false,false);
+        trackTrayContextMenu(options,(POINT){frame.left+130,frame.top+190},window);DestroyMenu(options);ShowWindow(dashboard.window,SW_SHOW);return 0;
+    }
     if (message == WM_PREVIEW_LAYOUT) {
         InputShare_setComputer(previewApp.inputShare,1,L"DESKTOP-STUDIO");
         InputShare_setComputer(previewApp.inputShare,2,L"LAPTOP-WORK");
@@ -94,6 +113,8 @@ int main(int argc,char** argv) {
         if (!strcmp(argv[1],"--layout") && argc > 2) SendMessageW(owner,WM_PREVIEW_LAYOUT,!strcmp(argv[2],"grid"),0);
         if (!strcmp(argv[1],"--window-alpha")) PostMessageW(owner,WM_PREVIEW_ALPHA,0,0);
         if (!strcmp(argv[1],"--games-menu")) PostMessageW(owner,WM_PREVIEW_GAMES,0,0);
+        if (!strcmp(argv[1],"--clipboard-menu")) PostMessageW(owner,WM_PREVIEW_CLIPBOARD,0,0);
+        if (!strcmp(argv[1],"--clipboard-profile") && argc > 2) SendMessageW(owner,WM_PREVIEW_CLIPBOARD_PROFILE,atoi(argv[2]),0);
         return 0;
     }
     swprintf(previewShareRoot,256,L"Software\\SystemTransparency.Preview\\InputShare-%lu",GetCurrentProcessId());

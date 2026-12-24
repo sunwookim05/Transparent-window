@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = 'docs/images/1.4.0',[switch]$AlphaOnly,[switch]$GamesOnly)
+param([string]$OutputDirectory = 'docs/images/1.5.0',[switch]$AlphaOnly,[switch]$GamesOnly,[switch]$ClipboardOnly)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 Add-Type -AssemblyName System.Drawing
@@ -79,6 +79,25 @@ try {
     [DashboardCapture]::SetForegroundWindow($window) | Out-Null
     foreach ($language in @('ko','en')) {
         & ./build/previewDashboard.exe --language $language
+        if ($ClipboardOnly) {
+            & ./build/previewDashboard.exe --layout row
+            foreach ($profile in @(1,2)) {
+                & ./build/previewDashboard.exe --clipboard-profile $profile
+                Start-Sleep -Milliseconds 250
+                $name=if ($profile -eq 1) { "clipboard-sharing-$language.png" } else { "clipboard-profile-$language.png" }
+                Save-NativeCapture $window (Join-Path $destination $name) -FromScreen
+            }
+            & ./build/previewDashboard.exe --clipboard-menu
+            Start-Sleep -Milliseconds 400
+            $popup=[DashboardCapture]::FindSurface($helper.Id,'TransparencyContextSurface')
+            if ($popup -eq [IntPtr]::Zero) { throw 'Clipboard menu preview unavailable.' }
+            Save-NativeCapture $popup (Join-Path $destination "clipboard-menu-$language.png") -FromScreen
+            & ./build/previewDashboard.exe --page 1
+            & ./build/previewDashboard.exe --layout grid
+            & ./build/previewDashboard.exe --clipboard-profile 1
+            Save-NativeCapture $window (Join-Path $destination "pc-grid-$language.png") -FromScreen
+            continue
+        }
         $pages = if ($GamesOnly) { @(2) } elseif ($AlphaOnly) { @(0) } else { @(0,1,2) }
         foreach ($page in $pages) {
             & ./build/previewDashboard.exe --page $page
@@ -127,7 +146,7 @@ try {
         & ./build/previewDashboard.exe --page 1
         Start-Sleep -Milliseconds 150
     }
-    $viewCount = if ($GamesOnly) { 4 } elseif ($AlphaOnly) { 6 } else { 16 }
+    $viewCount = if ($ClipboardOnly) { 8 } elseif ($GamesOnly) { 4 } elseif ($AlphaOnly) { 6 } else { 16 }
     Write-Output "Captured $viewCount production UI views in $destination"
 } finally {
     if ($helper -and !$helper.HasExited) { & ./build/previewDashboard.exe --close; $helper.WaitForExit(5000) | Out-Null }

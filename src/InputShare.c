@@ -12,6 +12,10 @@
 #include <stdlib.h>
 #include <malloc.h>
 #include <wchar.h>
+#include <ole2.h>
+#include <shlobj.h>
+#include <shellapi.h>
+#include <wctype.h>
 #include "InputShare.h"
 
 #ifndef SHARE_SETTINGS_KEY
@@ -22,11 +26,16 @@
 #define SHARE_VERSION 2u
 #define SHARE_QUEUE 1024
 typedef enum { SP_HELLO=1, SP_ACCEPT, SP_DENY, SP_PING, SP_TAKE, SP_GRANT,
-    SP_RETURN, SP_MOVE, SP_BUTTON, SP_KEY, SP_BUSY, SP_EDGE, SP_RELEASED } SharePacketType;
+    SP_RETURN, SP_MOVE, SP_BUTTON, SP_KEY, SP_BUSY, SP_EDGE, SP_RELEASED, SP_CLIPBOARD } SharePacketType;
 typedef struct { DWORD magic, version, type, a, b, c, d, e; } SharePacket;
 typedef struct { SLIST_ENTRY entry; SharePacket packet; } ShareQueueNode;
 typedef struct { WORD scan, flags; BOOL down; } ShareHeldKey;
 typedef struct ShareGroup ShareGroup;
+typedef struct ClipShare ClipShare;
+typedef struct ClipMessage ClipMessage;
+#define SHARE_CLIP_CAPABILITY 0x434C5031u
+#define SHARE_CLIP_FRAGMENT 4096u
+#define SHARE_CLIP_MAX (4u*1024u*1024u)
 
 struct InputShare {
     volatile LONG references, enabled, closing, control, requestControl, releaseControl, disconnect;
@@ -62,6 +71,13 @@ struct InputShare {
     DWORD controlToken, entrySide, physicalButtons;
     LONG edgeReported;
     volatile LONG approvalSequence;
+    ClipShare* clipboard;
+    volatile LONG clipboardPeer, clipboardRemoteMask, clipboardEpoch;
+    SRWLOCK clipboardLock;
+    ClipMessage *clipboardHead, *clipboardTail;
+    DWORD clipboardQueued, clipboardOffset, clipboardMessages;
+    BYTE* clipboardIncoming;
+    DWORD clipboardKind,clipboardId,clipboardTotal,clipboardUsed;
 };
 
 #include "InputShareTls.inc"
@@ -90,6 +106,18 @@ static void shareGroupReset(InputShare* root);
 static void shareGroupApprove(InputShare* root, BOOL allow);
 static BOOL shareGroupApproveRequest(InputShare* root, DWORD request, BOOL allow);
 static void shareGroupConnectionChanged(InputShare* link);
+static ClipShare* clipCreate(InputShare* root);
+static BOOL clipAvailable(InputShare* root);
+static void clipEnable(InputShare* root,BOOL enabled);
+static void clipStop(InputShare* root);
+static void clipFree(InputShare* root);
+static void clipLinkOpened(InputShare* link);
+static void clipLinkClosed(InputShare* link);
+static BOOL clipWriteOne(InputShare* link,ShareTls* tls);
+static BOOL clipPending(InputShare* link);
+static BOOL clipReadPacket(InputShare* link,ShareTls* tls,const SharePacket* packet);
+static void clipPolicyChanged(InputShare* root,int device);
+static void clipSnapshot(InputShare* root,int device,InputShareComputer* computer);
 
 BOOL InputShare_validName(const WCHAR* name) {
     if (!name || !*name || wcslen(name) >= INPUT_SHARE_NAME || *name == L'.' || *name == L'-') return FALSE;
@@ -253,8 +281,9 @@ static BOOL packetRead(ShareTls* tls, SharePacket* packet, ULONGLONG deadline) {
     DWORD* words=(DWORD*)packet;
     for (unsigned i=0;i<sizeof(*packet)/sizeof(DWORD);i++) words[i]=ntohl(words[i]);
     return packet->magic == SHARE_MAGIC && packet->version == SHARE_VERSION &&
-        packet->type >= SP_HELLO && packet->type <= SP_RELEASED &&
-        (packet->type == SP_HELLO ? packet->e <= 1 : packet->e == 0);
+        packet->type >= SP_HELLO && packet->type <= SP_CLIPBOARD &&
+        (packet->type == SP_HELLO ? packet->e <= 3 : packet->type == SP_CLIPBOARD ?
+            packet->e <= SHARE_CLIP_FRAGMENT && packet->d <= SHARE_CLIP_MAX && packet->c <= packet->d && packet->e <= packet->d-packet->c : packet->e == 0);
 }
 
 static BOOL initializePacketQueue(InputShare* self) {
@@ -407,11 +436,14 @@ static BOOL sharePair(InputShare* self, ShareTls* tls, BOOL server, const WCHAR*
         if (!shareRemember(self,name,fingerprint,generation)) { shareStatus(self,SHARE_FAILED,SHARE_IDENTITY_ERROR); return FALSE; }
     }
     if (server) {
-        if (!packetWrite(tls,sharePacket(SP_ACCEPT,0,0,0,0))) return FALSE;
+        self->clipboardPeer=FALSE;
+        BOOL capable=clipAvailable(self->groupRoot);
+        if (!packetWrite(tls,sharePacket(SP_ACCEPT,capable ? SHARE_CLIP_CAPABILITY : 0,0,0,0))) return FALSE;
     } else {
         SharePacket answer;
         if (!packetRead(tls,&answer,GetTickCount64()+50000)) { shareStatus(self,SHARE_FAILED,SHARE_PROTOCOL_ERROR); return FALSE; }
         if (answer.type != SP_ACCEPT) { shareStatus(self,SHARE_FAILED,answer.a == SHARE_CAPACITY ? SHARE_CAPACITY : SHARE_DENIED); return FALSE; }
+        self->clipboardPeer=answer.a == SHARE_CLIP_CAPABILITY && clipAvailable(self->groupRoot);
         if (!self->enabled || self->disconnect || self->closing) return FALSE;
         if (!trusted && !shareRemember(self,name,fingerprint,generation)) { shareStatus(self,SHARE_FAILED,SHARE_IDENTITY_ERROR); return FALSE; }
     }
@@ -452,6 +484,7 @@ static BOOL shareBeginSending(InputShare* self, ShareTls* tls) {
 }
 
 static BOOL shareHandlePacket(InputShare* self, ShareTls* tls, const SharePacket* packet) {
+    if (packet->type == SP_CLIPBOARD) return self->clipboardPeer && clipReadPacket(self,tls,packet);
     if (self->group) return shareGroupPacket(self,tls,packet);
     switch (packet->type) {
         case SP_PING: return TRUE;
@@ -505,13 +538,14 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
     self->screen=shareScreen();
     SharePacket hello=sharePacket(SP_HELLO,self->screen.left,self->screen.top,
         self->screen.right-self->screen.left,self->screen.bottom-self->screen.top), peer;
-    hello.e=self->snapshot.peerOnLeft != FALSE;
+    hello.e=(self->snapshot.peerOnLeft != FALSE) | (!server && self->clipboardPeer ? 2u : 0u);
     if (!packetWrite(tls,hello) || !packetRead(tls,&peer,GetTickCount64()+5000) || peer.type != SP_HELLO ||
             !peer.c || !peer.d || peer.c > 1048576 || peer.d > 1048576 ||
             (LONG)peer.a < -1048576 || (LONG)peer.a > 1048576 || (LONG)peer.b < -1048576 || (LONG)peer.b > 1048576)
         return SHARE_PROTOCOL_ERROR;
     if (server) {
-        AcquireSRWLockExclusive(&self->stateLock); self->snapshot.peerOnLeft=!peer.e; ReleaseSRWLockExclusive(&self->stateLock);
+        AcquireSRWLockExclusive(&self->stateLock); self->snapshot.peerOnLeft=!(peer.e&1); ReleaseSRWLockExclusive(&self->stateLock);
+        self->clipboardPeer=(peer.e&2) != 0 && clipAvailable(self->groupRoot);
     }
     self->peerScreen=(RECT){(LONG)peer.a,(LONG)peer.b,(LONG)peer.a+(LONG)peer.c,(LONG)peer.b+(LONG)peer.d};
     WSAEVENT network=WSACreateEvent();
@@ -521,6 +555,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
     }
     SharePacket discarded; while (popPacket(self,&discarded)) { }
     InterlockedExchange(&self->queueFailed,0); InterlockedExchange(&self->connected,1);
+    clipLinkOpened(self);
     self->cooldown=GetTickCount64()+700;
     shareStatus(self,SHARE_CONNECTED,SHARE_OK); shareSave(self);
     ULONGLONG lastReceived=GetTickCount64(), lastPing=lastReceived;
@@ -540,6 +575,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
             else if (!packetWrite(tls,packet)) { error=SHARE_NETWORK_ERROR; break; }
             else if (self->group && packet.type == SP_RETURN && packet.b == 1) InterlockedExchange(&self->control,0);
         if (error) break;
+        if (!clipWriteOne(self,tls)) { error=SHARE_NETWORK_ERROR; break; }
         ULONGLONG now=GetTickCount64();
         if (now-lastReceived > 6000) { error=SHARE_TIMEOUT; break; }
         if (now-lastPing >= 1000) {
@@ -555,7 +591,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
             continue;
         }
         HANDLE events[]={self->stop,self->wake,network};
-        if (self->packetBatch || QueryDepthSList(&self->pendingPackets)) continue;
+        if (self->packetBatch || QueryDepthSList(&self->pendingPackets) || clipPending(self)) continue;
         DWORD result=WaitForMultipleObjects(3,events,FALSE,1000);
         if (result == WAIT_OBJECT_0+2) {
             WSANETWORKEVENTS occurred;
@@ -565,7 +601,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
         }
     }
     WSAEventSelect(tls->socket,NULL,0); WSACloseEvent(network);
-    InterlockedExchange(&self->connected,0); shareControlOff(self);
+    InterlockedExchange(&self->connected,0); clipLinkClosed(self); shareControlOff(self);
     return error;
 }
 
@@ -615,6 +651,7 @@ static void shareReleaseReference(InputShare* self) {
     if (self->thread) CloseHandle(self->thread);
     CloseHandle(self->stop); CloseHandle(self->abort); CloseHandle(self->wake); CloseHandle(self->approvalEvent);
     _aligned_free(self->packetPool);
+    if (self->facade) clipFree(self);
     if (self->facade) free(self->group);
     SecureZeroMemory(self,sizeof(*self)); free(self);
     if (root) shareReleaseReference(root);
@@ -751,6 +788,7 @@ void InputShare_destroy(InputShare* self) {
     }
     InterlockedExchange(&self->closing,1); InterlockedExchange(&self->enabled,0);
     self->owner=NULL; SetEvent(self->stop); SetEvent(self->abort); SetEvent(self->wake); SetEvent(self->approvalEvent);
+    if (self->facade) clipStop(self);
     if (self->facade) shareGroupDestroy(self);
     if (self->thread) WaitForSingleObject(self->thread,3000);
     shareReleaseReference(self);
@@ -1044,3 +1082,4 @@ BOOL InputShare_mouse(InputShare* self, WPARAM message, const MSLLHOOKSTRUCT* mo
 }
 
 #include "InputShareGroup.inc"
+#include "InputShareClipboard.inc"

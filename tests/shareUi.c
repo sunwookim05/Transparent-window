@@ -10,6 +10,7 @@ static UINT WINAPI recordUiInput(UINT count, LPINPUT input, int size) {
 }
 #define SHARE_SETTINGS_KEY shareUiRoot
 #define SHARE_NO_FIREWALL
+#define SHARE_NO_CLIPBOARD
 #define SHARE_SEND_INPUT recordUiInput
 #include "../src/InputShare.c"
 #include "../src/App.c"
@@ -22,6 +23,21 @@ static void pump(void) {
 static void press(UINT vk, BOOL down) {
     KBDLLHOOKSTRUCT key={.vkCode=vk};
     assert(keyboardHook(HC_ACTION,down ? WM_KEYDOWN : WM_KEYUP,(LPARAM)&key) == 1);
+}
+static void CALLBACK clickClipboardMenu(HWND owner,UINT message,UINT_PTR timer,DWORD time) {
+    (void)message;(void)time;KillTimer(owner,timer);assert(activeTrayMenu);
+    for (int stage=0;stage<4;stage++) {
+        TrayMenuPopup* popup=&activeTrayMenu->popups[stage];int selected=-1;
+        for(int i=0;i<popup->count;i++) {
+            MenuItemData* item=(MenuItemData*)popup->items[i].dwItemData;
+            const WCHAR* text=stage==0?tr(STR_SETTING):stage==1?L"Clipboard sharing":L"PC-B";
+            if(item&&(stage==3 ? popup->items[i].wID==ID_CLIPBOARD_BASE+16 : !wcscmp(item->text,text))) selected=i;
+        }
+        assert(selected>=0);POINT point={popup->rows[selected].left+20,popup->rows[selected].top+16};
+        ClientToScreen(popup->window,&point);ScreenToClient(activeTrayMenu->popups[0].window,&point);
+        SendMessageW(activeTrayMenu->popups[0].window,WM_LBUTTONDOWN,0,MAKELPARAM(point.x,point.y));
+        SendMessageW(activeTrayMenu->popups[0].window,WM_LBUTTONUP,0,MAKELPARAM(point.x,point.y));
+    }
 }
 static DWORD WINAPI testUi(void* parameter) {
     assert(SetThreadDesktop((HDESK)parameter));
@@ -36,6 +52,20 @@ static DWORD WINAPI testUi(void* parameter) {
     assert(InputShare_setComputer(app.inputShare,1,L"PC-A") && InputShare_setComputer(app.inputShare,2,L"PC-B") && InputShare_setComputer(app.inputShare,3,L"PC-C")); pump();
     SendMessageW(dashControl(DASH_SHARE_DEVICE_BASE+2),BM_CLICK,0,0);
     InputShareSnapshot groupState; InputShare_snapshot(app.inputShare,&groupState); assert(groupState.selectedComputer == 2);
+    assert(groupState.computers[2].textSharing && groupState.computers[2].fileSharing);
+    SendMessageW(dashControl(DASH_SHARE_TEXT),BM_CLICK,0,0);
+    SendMessageW(dashControl(DASH_SHARE_FILES),BM_CLICK,0,0);
+    InputShare_snapshot(app.inputShare,&groupState);
+    assert(!groupState.computers[2].textSharing && !groupState.computers[2].fileSharing);
+    assert(groupState.computers[1].textSharing && groupState.computers[1].fileSharing);
+    SendMessageW(dashControl(DASH_SHARE_TEXT),BM_CLICK,0,0);
+    SendMessageW(dashControl(DASH_SHARE_FILES),BM_CLICK,0,0);
+    assert(SetTimer(app.trayWindow,901,20,clickClipboardMenu));trayMenuPoint=(POINT){400,300};trayMenuPending=TRUE;
+    SendMessageW(app.trayWindow,WM_OPEN_TRAY_MENU,0,0);
+    InputShare_snapshot(app.inputShare,&groupState);
+    assert(!groupState.computers[2].textSharing && groupState.computers[2].fileSharing);
+    assert(groupState.computers[1].textSharing && groupState.computers[1].fileSharing);
+    InputShare_setClipboardSharing(app.inputShare,2,TRUE,TRUE);pump();
     WCHAR computerName[INPUT_SHARE_NAME]; GetWindowTextW(dashControl(DASH_SHARE_NAME),computerName,INPUT_SHARE_NAME); assert(!wcscmp(computerName,L"PC-B"));
     SendMessageW(dashControl(DASH_SHARE_SIDE),CB_SETCURSEL,SHARE_LAYOUT_GRID,0);
     SendMessageW(dashboard.window,WM_COMMAND,MAKEWPARAM(DASH_SHARE_SIDE,CBN_SELCHANGE),(LPARAM)dashControl(DASH_SHARE_SIDE));
@@ -92,7 +122,7 @@ static DWORD WINAPI testUi(void* parameter) {
     appendDarkMenu(menu,MF_STRING,ID_PANEL_SHARE_KEY,shareKeyTitle(),false,false);
     appendDarkMenu(menu,MF_STRING,ID_SHARE_EDGES,L"Screen-edge switching",false,false);
     WNDCLASSW popup={.lpfnWndProc=trayMenuProc,.hInstance=GetModuleHandleW(NULL),.lpszClassName=L"TransparencyContextSurface"};
-    assert(RegisterClassW(&popup));
+    assert(RegisterClassW(&popup) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
     TrayMenuState state={.owner=app.trayWindow,.work={0,0,1920,1080}}; activeTrayMenu=&state;
     assert(openTrayMenuPopup(&state,menu,0,(POINT){500,500}));
     trayMenuKey(&state,VK_DOWN); trayMenuKey(&state,VK_RETURN);

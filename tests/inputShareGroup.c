@@ -22,6 +22,7 @@ static void tracePacket(void* link,const void* packet);
 #endif
 #define SHARE_SETTINGS_KEY testRoot
 #define SHARE_NO_FIREWALL
+#define SHARE_NO_CLIPBOARD
 #define SHARE_SEND_INPUT recordInput
 #define GetAsyncKeyState noKeys
 #define SHARE_GROUP_LOCAL_ADDRESS(address) ((ntohl((address).s_addr)>>24) == 127)
@@ -120,11 +121,15 @@ static void checkConfiguration(void) {
     assert(!InputShare_setComputer(root,4,L"PC-D") && !InputShare_setComputer(root,2,L"pc-a") && !InputShare_setComputer(root,1,root->snapshot.localName));
     InputShare_setLayout(root,SHARE_LAYOUT_GRID); InputShare_swapPositions(root,0,3);
     InputShare_selectComputer(root,3); InputShare_setSensitivity(root,175); InputShare_setAutoReconnect(root,FALSE);
+    InputShare_setClipboardSharing(root,2,TRUE,FALSE);InputShare_setClipboardSharing(root,3,FALSE,TRUE);
     InputShare_destroy(root);
     root=InputShare_create(NULL,0); assert(root && !root->enabled && !root->thread);
     InputShareSnapshot state; InputShare_snapshot(root,&state);
     assert(state.layout == SHARE_LAYOUT_GRID && state.order[0] == 3 && state.order[3] == 0);
     assert(state.selectedComputer == 3 && state.sensitivity == 175 && !state.autoReconnect && !wcscmp(state.computers[2].name,L"PC-B"));
+    assert(state.computers[1].textSharing&&state.computers[1].fileSharing);
+    assert(state.computers[2].textSharing&&!state.computers[2].fileSharing);
+    assert(!state.computers[3].textSharing&&state.computers[3].fileSharing);
     InputShare_setLayout(root,(InputShareLayout)-1); InputShare_setLayout(root,(InputShareLayout)9); InputShare_snapshot(root,&state); assert(state.layout == SHARE_LAYOUT_GRID);
     InputShare_destroy(root); RegDeleteTreeW(HKEY_CURRENT_USER,testRoot);
 }

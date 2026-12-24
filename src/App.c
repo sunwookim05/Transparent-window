@@ -36,6 +36,7 @@
 #define ID_PANEL_SHARE_KEY 1420
 #define ID_SHARE_EDGES 1421
 #define ID_SHARE_DASHBOARD 1422
+#define ID_CLIPBOARD_BASE 1800
 
 #define ID_SETTING_EXPLORER  10
 #define ID_SETTING_STARTUP   11
@@ -346,6 +347,17 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         InputShareSnapshot sharing; InputShare_snapshot(self->inputShare,&sharing);
         appendDarkMenu(setting, MF_STRING, ID_SHARE_EDGES, dashText(L"화면 경계 넘김",L"Screen-edge switching"), sharing.edgeSwitching, false);
         appendDarkMenu(setting, MF_STRING, ID_SHARE_DASHBOARD, dashText(L"PC 공유 설정",L"PC sharing settings"), false, false);
+        HMENU clipboard=CreatePopupMenu(); SetMenuInfo(clipboard,&menuInfo); BOOL hasClipboardPeer=FALSE;
+        for (int device=1;device<4;device++) {
+            InputShareComputer* pc=&sharing.computers[device]; if (!*pc->name) continue;
+            HMENU peer=CreatePopupMenu(); SetMenuInfo(peer,&menuInfo); int base=ID_CLIPBOARD_BASE+device*8;
+            appendDarkMenu(peer,MF_STRING,base,dashTextSharing(),pc->textSharing,false);
+            appendDarkMenu(peer,MF_STRING,base+1,dashFileSharing(),pc->fileSharing,false);
+            appendDarkMenu(peer,MF_STRING|(pc->transferring ? 0 : MF_DISABLED),base+2,dashText(L"전송 취소",L"Cancel transfer"),false,false);
+            appendDarkMenu(clipboard,MF_POPUP,(UINT_PTR)peer,pc->name,false,true); hasClipboardPeer=TRUE;
+        }
+        if (!hasClipboardPeer) appendDarkMenu(clipboard,MF_STRING|MF_DISABLED,0,dashText(L"먼저 PC를 등록하세요",L"Add a PC first"),false,false);
+        appendDarkMenu(setting,MF_POPUP,(UINT_PTR)clipboard,dashText(L"클립보드 공유",L"Clipboard sharing"),false,true);
         appendDarkSeparator(setting);
         appendDarkMenu(setting, MF_STRING, ID_SETTING_UNINSTALL, tr(STR_UNINSTALL), false, false);
         appendDarkMenu(root, MF_POPUP, (UINT_PTR)setting, tr(STR_SETTING), false, true);
@@ -378,6 +390,12 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
             toggleShellArea(self, (ShellArea)(cmd - ID_SHELL_TASKBAR));
         } else if (shellPresetAlpha(cmd) >= 0) {
             setShellAlpha(self, (ShellArea)((cmd - ID_SHELL_PRESET_BASE) / ID_SHELL_PRESET_STRIDE), shellPresetAlpha(cmd));
+        }
+        if (cmd >= ID_CLIPBOARD_BASE+8 && cmd < ID_CLIPBOARD_BASE+32) {
+            int device=(cmd-ID_CLIPBOARD_BASE)/8,action=(cmd-ID_CLIPBOARD_BASE)%8;
+            InputShareSnapshot share; InputShare_snapshot(self->inputShare,&share); InputShareComputer* pc=&share.computers[device];
+            if (action < 2) InputShare_setClipboardSharing(self->inputShare,device,action == 0 ? !pc->textSharing : pc->textSharing,action == 1 ? !pc->fileSharing : pc->fileSharing);
+            else if (action == 2) InputShare_cancelTransfer(self->inputShare,device);
         }
         switch (cmd) {
             case ID_SHARE_EDGES: {

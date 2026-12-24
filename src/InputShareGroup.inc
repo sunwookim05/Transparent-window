@@ -22,6 +22,7 @@ struct ShareGroup {
     InputShareStatus states[INPUT_SHARE_COMPUTERS];
     InputShareError errors[INPUT_SHARE_COMPUTERS];
     USHORT listenPort;
+    DWORD clipboardMasks[INPUT_SHARE_COMPUTERS];
 };
 enum { SHARE_RIGHT, SHARE_LEFT, SHARE_DOWN, SHARE_UP };
 static DWORD WINAPI shareGroupListener(void* parameter);
@@ -54,10 +55,10 @@ static void groupChanged(InputShare* root) {
 }
 static void shareGroupSave(InputShare* root) {
     ShareGroup* group=root->group; if (!group || !root->facade) return;
-    WCHAR names[4][INPUT_SHARE_NAME]; DWORD order[4],dialers[4],layout,selected,reconnect,sensitivity;
+    WCHAR names[4][INPUT_SHARE_NAME]; DWORD order[4],dialers[4],clipboards[4],layout,selected,reconnect,sensitivity;
     AcquireSRWLockShared(&group->lock);
     memcpy(names,group->names,sizeof(names));
-    for (int i=0;i<4;i++) { order[i]=(DWORD)group->order[i]; dialers[i]=group->dialer[i] != FALSE; }
+    for (int i=0;i<4;i++) { order[i]=(DWORD)group->order[i]; dialers[i]=group->dialer[i] != FALSE; clipboards[i]=group->clipboardMasks[i]; }
     layout=(DWORD)group->layout; selected=(DWORD)group->selected; reconnect=group->autoReconnect != FALSE; sensitivity=(DWORD)root->sensitivity;
     ReleaseSRWLockShared(&group->lock);
     HKEY key;
@@ -76,6 +77,8 @@ static void shareGroupSave(InputShare* root) {
         RegSetValueExW(key,value,0,REG_SZ,(BYTE*)names[i],(DWORD)((wcslen(names[i])+1)*sizeof(WCHAR)));
         swprintf(value,48,L"Dialer%d",i);
         RegSetValueExW(key,value,0,REG_DWORD,(BYTE*)&dialers[i],sizeof(DWORD));
+        swprintf(value,48,L"Clipboard%d",i);
+        RegSetValueExW(key,value,0,REG_DWORD,(BYTE*)&clipboards[i],sizeof(DWORD));
     }
     RegCloseKey(key);
 }
@@ -98,11 +101,16 @@ static void shareGroupSnapshot(InputShare* root,InputShareSnapshot* snapshot) {
         InputShareComputer* computer=&snapshot->computers[device];
         lstrcpynW(computer->name,group->names[device],INPUT_SHARE_NAME);
         computer->status=root->enabled ? group->states[device] : SHARE_OFF; computer->error=group->errors[device];
+        computer->textSharing=(group->clipboardMasks[device]&1) != 0;
+        computer->fileSharing=(group->clipboardMasks[device]&2) != 0;
         InputShare* link=groupDeviceLink(group,device);
         if (link) {
             InputShareSnapshot peer; InputShare_snapshot(link,&peer);
             computer->status=peer.status; computer->error=peer.error;
             computer->connected=link->connected != 0; computer->pendingApproval=peer.pendingApproval;
+            computer->clipboardSupported=link->connected && link->clipboardPeer;
+            computer->peerTextSharing=(link->clipboardRemoteMask&1) != 0;
+            computer->peerFileSharing=(link->clipboardRemoteMask&2) != 0;
             if (!*computer->name && peer.pendingApproval && *link->reservedName) lstrcpynW(computer->name,link->reservedName,INPUT_SHARE_NAME);
             if (peer.pendingApproval && !snapshot->pendingApproval) {
                 snapshot->pendingApproval=TRUE;
@@ -112,6 +120,7 @@ static void shareGroupSnapshot(InputShare* root,InputShareSnapshot* snapshot) {
             }
         }
         if (computer->connected) snapshot->connectedComputers++;
+        clipSnapshot(root,device,computer);
         if (root->enabled && !computer->connected && !link && *computer->name && group->autoReconnect &&
                 group->dialer[device] && !group->suspended[device] && !group->blocked[device]) {
             computer->status=SHARE_RECONNECTING;
@@ -191,10 +200,12 @@ BOOL InputShare_setComputer(InputShare* root,int computer,const WCHAR* name) {
     for (int i=1;i<4;i++) if (i != computer && *name && *group->names[i] && groupNamesEqual(name,group->names[i])) valid=FALSE;
     InputShare* link=groupDeviceLink(group,computer);
     if (valid && wcscmp(name,group->names[computer])) {
+        BOOL newPeer=!*name || !*group->names[computer] || !groupNamesEqual(name,group->names[computer]);
         if (link) { InterlockedExchange(&link->disconnect,1); SetEvent(link->abort); SetEvent(link->wake); }
         lstrcpynW(group->names[computer],name,INPUT_SHARE_NAME);
         group->suspended[computer]=FALSE; group->blocked[computer]=FALSE; group->dialer[computer]=TRUE;
         group->retryAt[computer]=0; group->failures[computer]=0;
+        if (newPeer) group->clipboardMasks[computer]=3;
     }
     ReleaseSRWLockExclusive(&group->lock);
     if (valid) groupChanged(root);
@@ -225,6 +236,13 @@ void InputShare_setAutoReconnect(InputShare* root,BOOL enabled) {
     if (!root || !root->facade) return;
     AcquireSRWLockExclusive(&root->group->lock); root->group->autoReconnect=enabled != FALSE; ReleaseSRWLockExclusive(&root->group->lock); groupChanged(root);
 }
+void InputShare_setClipboardSharing(InputShare* root,int computer,BOOL text,BOOL files) {
+    if (!root || !root->facade || computer < 1 || computer > 3) return;
+    AcquireSRWLockExclusive(&root->group->lock);
+    root->group->clipboardMasks[computer]=(text ? 1u : 0u)|(files ? 2u : 0u);
+    ReleaseSRWLockExclusive(&root->group->lock);
+    clipPolicyChanged(root,computer); groupChanged(root);
+}
 
 static InputShare* shareGroupCreate(InputShare* root,BOOL enabled) {
     root->enabled=FALSE;
@@ -234,7 +252,7 @@ static InputShare* shareGroupCreate(InputShare* root,BOOL enabled) {
     group->selected=1; group->active=group->transferTo=group->transferFrom=-1;
     group->autoReconnect=TRUE; group->listenPort=INPUT_SHARE_PORT;
     lstrcpynW(group->settingsKey,SHARE_SETTINGS_KEY,512);
-    for (int i=0;i<4;i++) { group->order[i]=i; group->states[i]=SHARE_READY; }
+    for (int i=0;i<4;i++) { group->order[i]=i; group->states[i]=SHARE_READY; group->clipboardMasks[i]=3; }
     HKEY key; DWORD version=0;
     if (RegOpenKeyExW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,0,KEY_QUERY_VALUE,&key) == ERROR_SUCCESS) {
         DWORD value;
@@ -260,6 +278,8 @@ static InputShare* shareGroupCreate(InputShare* root,BOOL enabled) {
                 }
                 swprintf(field,48,L"Dialer%d",i); value=1;
                 group->dialer[i]=!groupReadDword(key,field,&value) || value == 1;
+                swprintf(field,48,L"Clipboard%d",i);
+                if (groupReadDword(key,field,&value) && value <= 3) group->clipboardMasks[i]=value;
             }
         }
         RegCloseKey(key);
@@ -274,6 +294,7 @@ static InputShare* shareGroupCreate(InputShare* root,BOOL enabled) {
         group->links[i]=link; link->group=group; link->groupRoot=root; link->linkIndex=i;
         InterlockedIncrement(&root->references);
     }
+    root->clipboard=clipCreate(root);
     if (enabled) InputShare_enable(root,TRUE);
     return root;
 }
@@ -289,6 +310,7 @@ static void shareGroupDestroy(InputShare* root) {
 static void shareGroupEnable(InputShare* root,BOOL enabled) {
     ShareGroup* group=root->group;
     if (!enabled) shareGroupReturn(root);
+    clipEnable(root,enabled);
     if (enabled) root->screen=shareScreen();
     AcquireSRWLockExclusive(&group->lock);
     if (enabled && !group->previouslyEnabled) for (int i=1;i<4;i++) group->suspended[i]=FALSE;
@@ -395,7 +417,7 @@ static void shareGroupReset(InputShare* root) {
     memset(group->names,0,sizeof(group->names)); memset(group->failures,0,sizeof(group->failures));
     memset(group->retryAt,0,sizeof(group->retryAt)); memset(group->blocked,0,sizeof(group->blocked));
     memset(group->dialer,0,sizeof(group->dialer)); group->layout=SHARE_LAYOUT_ROW; group->selected=1; group->autoReconnect=TRUE;
-    for (int i=0;i<4;i++) { group->order[i]=i; group->suspended[i]=FALSE; group->states[i]=SHARE_READY; group->errors[i]=SHARE_OK; }
+    for (int i=0;i<4;i++) { group->order[i]=i; group->suspended[i]=FALSE; group->states[i]=SHARE_READY; group->errors[i]=SHARE_OK; group->clipboardMasks[i]=3; }
     root->sensitivity=100; ReleaseSRWLockExclusive(&group->lock);
 }
 

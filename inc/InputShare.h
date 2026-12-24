@@ -23,6 +23,11 @@ typedef struct {
     InputShareError error;
     BOOL connected, pendingApproval;
     UINT reconnectSeconds;
+    BOOL clipboardSupported, textSharing, fileSharing, peerTextSharing, peerFileSharing;
+    BOOL transferring;
+    DWORD transferError;
+    ULONGLONG transferredBytes, transferBytes, bytesPerSecond;
+    WCHAR transferName[MAX_PATH];
 } InputShareComputer;
 typedef struct {
     InputShareStatus status;
@@ -70,4 +75,6 @@ void InputShare_setLayout(InputShare* self, InputShareLayout layout);
 void InputShare_swapPositions(InputShare* self, int first, int second);
 void InputShare_setSensitivity(InputShare* self, int percent);
 void InputShare_setAutoReconnect(InputShare* self, BOOL enabled);
+void InputShare_setClipboardSharing(InputShare* self, int computer, BOOL text, BOOL files);
+void InputShare_cancelTransfer(InputShare* self, int computer);
 #endif

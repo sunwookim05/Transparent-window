@@ -17,6 +17,7 @@ static UINT WINAPI recordInput(UINT count, LPINPUT input, int size) {
 }
 #define SHARE_SETTINGS_KEY shareTestRoot
 #define SHARE_NO_FIREWALL
+#define SHARE_NO_CLIPBOARD
 #define SHARE_SEND_INPUT recordInput
 static SHORT WINAPI testKeyState(int key) { (void)key; return 0; }
 #define GetAsyncKeyState testKeyState

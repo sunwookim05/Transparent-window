@@ -2,7 +2,7 @@
 
 [English](https://github.com/sunwookim05/Transparent-window/blob/main/README.md) | [Korean](https://github.com/sunwookim05/Transparent-window/blob/main/translations/ko.md)
 
-System Transparency is a lightweight Windows tray utility for adjustable transparency and sharing a keyboard and mouse across up to four PCs on the same local network.
+System Transparency is a lightweight Windows tray utility for adjustable transparency and sharing a keyboard, mouse, text clipboard, files and folders across up to four PCs on the same local network.
 
 It is written in C with the Win32 API. The app is distributed as a single executable: on first run it can install itself into the user profile, register the required certificate, create a highest-privilege startup task, and keep itself updated from GitHub Releases.
 
@@ -27,6 +27,7 @@ It is written in C with the Win32 API. The app is distributed as a single execut
   - record a different screen-edge shortcut from either the dashboard or the right-click Hotkeys menu
   - emergency return with `Ctrl + Alt + F12` or the dashboard's **Return to this PC** button
   - automatic encrypted transport and release of held keys/buttons when a connection closes.
+- Text clipboard and file/folder copying over approved PC-sharing connections, with separate text/file switches for each PC. Files stream when pasted, with current-file progress, cancellation and retry by pasting again.
 - Automatic Explorer transparency for supported Windows Explorer and shell windows.
 - Automatic game protection, enabled by default: recognized games are excluded from automatic and shortcut-driven window transparency, using local Windows and launcher installation records without a list of individual game titles.
 - Manual transparency controls with configurable hotkeys:
@@ -124,8 +125,8 @@ The settings window itself uses the same opacity as Explorer. Moving the slider 
 
 ![Exact Explorer alpha and independent background values](docs/images/1.3.1/dashboard-values-en.png)
 ![General settings, game protection and shortcuts](docs/images/1.4.0/settings-en.png)
-![Four-in-a-row PC layout](docs/images/1.3.0/pc-row-en.png)
-![2×2 PC layout](docs/images/1.3.0/pc-grid-en.png)
+![Four-in-a-row PC layout and clipboard switches](docs/images/1.5.0/clipboard-sharing-en.png)
+![2×2 PC layout](docs/images/1.5.0/pc-grid-en.png)
 
 1. Update **every sharing PC to 1.3.2 or later** for the connection fixes. Versions 1.3.0–1.3.1 could close a successful outgoing TCP connection before starting TLS. The four-PC protocol is incompatible with 1.2.x. Use a private network profile on the same local network.
 2. Left-click each tray icon, open **PC sharing**, and enable sharing.
@@ -142,11 +143,28 @@ To change the shortcut, click **Record screen-edge shortcut** in PC sharing, or 
 ![Right-click shortcut controls](docs/images/1.2.3/shortcut-menu-en.png)
 ![Recording a screen-edge shortcut inside the menu](docs/images/1.2.3/shortcut-recording-en.png)
 
-**Remove** clears the selected PC tile; **Forget approvals** clears saved peer approvals on this PC and ends its connections. Sharing covers keyboard/mouse input on the signed-in desktop, with this PC plus three configured peers. Clipboard/file transfer, the lock screen/UAC secure desktop, and IPv6-only networks are outside this version's scope.
+**Remove** clears the selected PC tile; **Forget approvals** clears saved peer approvals on this PC and ends its connections. Sharing covers the signed-in desktop, with this PC plus three configured peers. The lock screen/UAC secure desktop and IPv6-only networks are outside this version's scope.
 
 The app creates its device identity automatically with Windows cryptography and remembers approved peer certificates. When sharing is enabled it adds a TCP 49433 firewall rule restricted to the application, **private networks**, and **LocalSubnet**. Disabling sharing closes its listener and removes that rule. No network listener or identity is created while sharing has never been enabled.
 
 Validation uses the production TCP connection routine and real Windows TLS with recorded input injection: first incoming approval, simultaneous two-PC Connect, control in either direction, three simultaneous peers, row/grid handovers, held-key cleanup, competing controllers, per-link reconnects and capacity limits. Private-desktop UI tests cover layout dragging, sensitivity, automatic approval-window opening, shortcut recording, and shared Explorer/settings-window opacity. The layout screenshots show saved offline example names, not physical connections. Four physical PCs still need confirmation; see [1.3.2 notes](docs/releases/1.3.2.md).
+
+## Clipboard, files and folders
+
+Update both PCs to **1.5.0 or later**. In **PC sharing**, select the other PC's tile and set **Share text** and **Share files and folders** separately. Both default to on; the corresponding switch must be on at both ends of an approved connection. The same controls are in **right-click → Setting → Clipboard sharing → [PC]**. Changing one PC does not change the others. Older PCs retain keyboard/mouse sharing and show an upgrade hint for the clipboard feature.
+
+Copy text normally, then paste it on a connected PC. To copy ordinary files or folders, use **Ctrl+C** in Explorer and **Ctrl+V** in the destination folder on the other PC. Directory structure and empty files/folders are retained. Windows handles destination selection and file-name conflict prompts. Cross-PC file operations always copy, including a source selection made with Cut.
+
+Only file descriptors are shared on Copy. Windows reads file contents through virtual clipboard streams when a destination requests them, normally during Paste. The app shows current-file percentage and measured speed; Explorer provides its own overall folder-copy progress. Cancel from the dashboard, the peer's right-click submenu, or the Windows copy dialog. Paste again to retry; there is no persistent partial-transfer resume. The source app, connection and both file-sharing switches must remain available.
+
+Clipboard updates start with new copies after sharing is enabled; the existing clipboard is not broadcast at startup. Received content is marked to prevent feedback loops. Content marked `ExcludeClipboardContentFromMonitorProcessing` is skipped. File traffic uses the same approved encrypted TCP connection on port 49433, with input packets prioritized. No extra port or file-staging cache is created.
+
+This version supports plain Unicode text up to **1 MiB**, and file offers containing up to **4,096 entries**, including directories, with each relative item path shorter than **260 UTF-16 characters**. File sizes and stream offsets are 64-bit. Reparse points such as symbolic links, junctions and cloud placeholders are rejected. Rich text, images, clipboard history, virtual attachments without file-system paths, and automatic clipboard relaying through another PC are outside this version's scope. If a source file changes or an offer expires after subsequent copies, copy it again.
+
+![Text enabled and files disabled only for the selected PC](docs/images/1.5.0/clipboard-profile-en.png)
+![The same per-PC options in the right-click menu](docs/images/1.5.0/clipboard-menu-en.png)
+
+These are native controls with offline example peers. Validation uses four local production managers with real Windows TLS and a private clipboard, including Windows Shell folder copying, concurrent streams in both directions, cancellation/retry, revocation and sparse-file reads beyond 4 GiB. Physical two-PC clipboard/file copying still needs confirmation. See [1.5.0 notes](docs/releases/1.5.0.md).
 
 ## Screenshots
 
