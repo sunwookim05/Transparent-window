@@ -36,6 +36,11 @@ C와 Win32 API로 작성되었습니다. 앱은 단일 실행 파일로 배포�
   - 드래그 가능한 슬라이더
   - 실시간 알파 값(60–255) 표시와 즉시 저장
   - 활성화된 탐색기·팝업 투명화 대상에 실시간 적용.
+- Windows 11의 작업표시줄, 시작 메뉴, 알림 센터 투명화:
+  - 0(완전 투명)부터 255까지 세 영역이 함께 쓰는 불투명도 하나. 창 프리셋과는 별개
+  - 배경만 투명해지고 아이콘과 글자는 그대로 유지
+  - 검색, 달력, 빠른 설정, 알림 배너에도 함께 적용
+  - 영역별로 켜고 끄기.
 - 단축키 하위 메뉴 안의 조합 텍스트를 클릭해 기록.
 - 정상 종료 시 변경한 창의 원래 투명도와 layered 스타일 복원.
 - 트레이 설정 메뉴의 어두운 제거 확인 다이얼로그.
@@ -75,6 +80,7 @@ C와 Win32 API로 작성되었습니다. 앱은 단일 실행 파일로 배포�
 - `설정 > 언어`: 시스템 기본값, English, 한국어 중 선택합니다.
 - `설정 > 프리셋`: 자동 모드와 프리셋 적용 단축키에서 사용할 투명도 수준을 선택합니다.
 - `설정 > 프리셋 > 사용자 지정 투명도`: 60부터 255까지 사용자 지정 불투명도 값을 선택합니다.
+- `설정 > 작업표시줄 / 시작 / 알림 센터`: 영역마다 켜거나 끄고, 함께 쓸 불투명도를 고릅니다. `완전 투명`(0), `희미하게`(80), `유리`(150), `부드럽게`(200), `불투명`(255) 중에서 고르거나 `사용자 지정 투명도`에서 0부터 255까지 정합니다. 세 영역이 모두 꺼진 상태에서 불투명도를 고르면 모두 켜집니다.
 - `설정 > 제거`: 설치된 실행 파일, 시작 작업, 앱 레지스트리 설정, 포함된 인증서 등록을 제거합니다.
 - `업데이트 확인`: 최신 GitHub Release를 수동으로 확인합니다.
 - `로그 열기`: 업데이트 로그 파일을 엽니다.
@@ -90,14 +96,18 @@ System Transparency는 GitHub Releases를 확인하고 새 버전의 `SystemTran
 이 프로젝트는 GCC/MinGW와 Windows resource compiler를 사용합니다.
 
 ```powershell
-windres res\app.rc -O coff -o build\app_res.o
-gcc src\main.c src\App.c src\Installer.c src\Updater.c src\Settings.c src\Transparency.c src\Tracker.c src\thread.c src\System.c src\Scanner.c src\console.c src\algorithm.c build\app_res.o -Iinc -o SystemTransparency.exe -mwindows -luser32 -lshell32 -lcomctl32 -lpsapi -lwinhttp -lshlwapi -ldwmapi -Wall -Wextra
+.\build.ps1
 ```
+
+먼저 `ShellTap.dll`을 만들어 실행 파일에 포함합니다. 기존 실행 파일을 그대로 두려면 `-OutputPath build/SystemTransparency.check.exe`를 지정합니다.
 
 ## 참고
 
 - 보호된 창, 게임 창, GPU 가속 창, 보안에 민감한 창은 투명도 변경을 거부할 수 있습니다.
 - 앱은 Windows Explorer와 일반적인 셸 창에 최적화되어 있습니다.
+- 작업표시줄, 시작 메뉴, 알림 센터를 투명하게 하려고, 이를 그리는 Windows 셸 프로세스에 작은 DLL을 불러옵니다. 앱을 종료하면 원래 모습으로 돌아옵니다. 제거할 때 아직 사용 중인 DLL은 다음에 Windows를 다시 시작할 때 삭제됩니다.
+- Windows 10에서는 작업표시줄 항목만 쓸 수 있습니다.
+- TranslucentTB나 Windhawk의 시작 메뉴·알림 센터 스타일러 같은 도구도 같은 배경을 바꿉니다. 영역마다 한 가지 도구만 사용하세요.
 - 첫 실행 설정, 인증서 등록, 최고 권한 시작 작업 등록에는 관리자 권한이 필요합니다.
 
 ## 라이선스

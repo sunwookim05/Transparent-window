@@ -33,6 +33,11 @@ typedef struct SETTINGS {
     DWORD restoreModifiers;
     DWORD adjustModifiers;
     LanguageMode language;
+    /* Shell backgrounds share one opacity, 0 (clear) to 255 (system look). */
+    boolean taskbarTransparency;
+    boolean startTransparency;
+    boolean notificationTransparency;
+    BYTE shellAlpha;
 
     void (*load)(struct SETTINGS*);
     void (*save)(struct SETTINGS*);

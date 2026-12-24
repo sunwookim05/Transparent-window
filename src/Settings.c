@@ -13,6 +13,10 @@ static void reset(Settings* self) {
     self->restoreModifiers = HOTKEY_MOD_WIN;
     self->adjustModifiers = HOTKEY_MOD_CTRL | HOTKEY_MOD_WIN;
     self->language = LANGUAGE_SYSTEM;
+    self->taskbarTransparency = false;
+    self->startTransparency = false;
+    self->notificationTransparency = false;
+    self->shellAlpha = 0;
 }
 
 static int countModifiers(DWORD modifiers) {
@@ -81,6 +85,18 @@ static void load(Settings* self) {
     if (readDword(key, "Language", &val) && validLanguage(val))
         self->language = (LanguageMode)val;
 
+    if (readDword(key, "TaskbarTransparency", &val) && val <= 1)
+        self->taskbarTransparency = (boolean)val;
+
+    if (readDword(key, "StartTransparency", &val) && val <= 1)
+        self->startTransparency = (boolean)val;
+
+    if (readDword(key, "NotificationTransparency", &val) && val <= 1)
+        self->notificationTransparency = (boolean)val;
+
+    if (readDword(key, "ShellAlpha", &val) && val <= 255)
+        self->shellAlpha = (BYTE)val;
+
     RegCloseKey(key);
 }
 
@@ -99,6 +115,10 @@ static void save(Settings* self) {
     DWORD restoreModifiers = self->restoreModifiers;
     DWORD adjustModifiers = self->adjustModifiers;
     DWORD language = self->language;
+    DWORD taskbarTransparency = self->taskbarTransparency;
+    DWORD startTransparency = self->startTransparency;
+    DWORD notificationTransparency = self->notificationTransparency;
+    DWORD shellAlpha = self->shellAlpha;
 
     RegSetValueExA(key, "ExplorerAuto", 0, REG_DWORD, (BYTE*)&explorer, sizeof(DWORD));
     RegSetValueExA(key, "PopupTransparency", 0, REG_DWORD, (BYTE*)&popupTransparency, sizeof(DWORD));
@@ -109,6 +129,10 @@ static void save(Settings* self) {
     RegSetValueExA(key, "RestoreModifiers", 0, REG_DWORD, (BYTE*)&restoreModifiers, sizeof(DWORD));
     RegSetValueExA(key, "AdjustModifiers", 0, REG_DWORD, (BYTE*)&adjustModifiers, sizeof(DWORD));
     RegSetValueExA(key, "Language", 0, REG_DWORD, (BYTE*)&language, sizeof(DWORD));
+    RegSetValueExA(key, "TaskbarTransparency", 0, REG_DWORD, (BYTE*)&taskbarTransparency, sizeof(DWORD));
+    RegSetValueExA(key, "StartTransparency", 0, REG_DWORD, (BYTE*)&startTransparency, sizeof(DWORD));
+    RegSetValueExA(key, "NotificationTransparency", 0, REG_DWORD, (BYTE*)&notificationTransparency, sizeof(DWORD));
+    RegSetValueExA(key, "ShellAlpha", 0, REG_DWORD, (BYTE*)&shellAlpha, sizeof(DWORD));
     RegCloseKey(key);
 }
 

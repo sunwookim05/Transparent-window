@@ -22,6 +22,7 @@ typedef struct APP {
     HHOOK mouseHook;
     HWINEVENTHOOK winEventHook;
     HWINEVENTHOOK popupEventHook;
+    HWINEVENTHOOK foregroundEventHook;
     HWND trayWindow;
     boolean trayIconAdded;
     boolean trayIconV4;

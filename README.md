@@ -37,6 +37,11 @@ It is written in C with the Win32 API. The app is distributed as a single execut
   - vertical draggable slider
   - live alpha value (60–255) and immediate saving
   - live updates to enabled Explorer and popup transparency targets.
+- Taskbar, Start menu and notification center transparency on Windows 11:
+  - one shared opacity from 0 (completely clear) to 255, separate from the window presets
+  - only backgrounds fade; icons and text stay fully opaque
+  - also covers Search, the calendar, quick settings and notification banners
+  - each of the three areas can be switched on or off.
 - Clickable shortcut combinations inside the Hotkeys submenu, with automatic saving and visible recording state.
 - Restore tracked windows' original opacity and layered styles on normal application exit.
 - Dark uninstall confirmation dialog from the tray settings menu.
@@ -77,6 +82,7 @@ Right-click the tray icon to open the menu.
 - `Setting > Language`: choose System default, English, or Korean.
 - `Setting > Preset`: choose the transparency level used by automatic mode and the apply-preset shortcut.
 - `Setting > Preset > Custom Alpha`: choose an opacity from 60 to 255 inside the submenu.
+- `Setting > Taskbar / Start / Notifications`: switch each area on or off and choose the opacity they share: `Clear` (0), `Ghost` (80), `Glass` (150), `Soft` (200), `Solid` (255), or any value from 0 to 255 with `Custom Alpha`. Choosing an opacity while all three are off turns them all on.
 - `Setting > Uninstall`: remove the installed executable, startup task, app registry settings, and bundled certificate registration.
 - `Check for Updates`: manually check the latest GitHub Release.
 - `Open Log`: open the updater log file.
@@ -95,7 +101,7 @@ This project uses GCC/MinGW and the Windows resource compiler.
 .\build.ps1
 ```
 
-The build links only the application's modules. Standalone utility modules are retained in the repository but excluded from the tray executable. To keep an existing executable, pass `-OutputPath build/SystemTransparency.check.exe`.
+The script first builds `ShellTap.dll`, which is embedded in the executable. The build links only the application's modules. Standalone utility modules are retained in the repository but excluded from the tray executable. To keep an existing executable, pass `-OutputPath build/SystemTransparency.check.exe`.
 
 ## Notes
 
@@ -103,6 +109,9 @@ The build links only the application's modules. Standalone utility modules are r
 - The app is optimized for Windows Explorer and common shell windows.
 - Popup menu transparency is best effort on Windows 11. Classic Win32 menu windows are handled conservatively so context menus keep opening reliably.
 - The tray context menu owns mouse capture and input handling, so editable submenu rows do not dismiss the menu as completed commands.
+- To fade the taskbar, Start and notification center, the app loads a small DLL into the Windows shell processes that draw them. The normal look returns when the app exits. After uninstalling, a DLL that is still in use is deleted at the next restart.
+- Only the taskbar option is available on Windows 10.
+- Similar tools, such as TranslucentTB or the Windhawk Start menu and notification center stylers, change the same backgrounds. Use only one of them for each area.
 - Administrator rights are required for first-run setup, certificate registration, and highest-privilege startup registration.
 
 ## License

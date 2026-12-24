@@ -50,6 +50,10 @@ static void repaintTrayMenu(void) {
             if (!item) continue;
             if (!info->hSubMenu && info->wID >= ID_PRESET_SOLID && info->wID <= ID_PRESET_GHOST)
                 item->checked = appContext->settings.preset == (TransparencyPreset)(info->wID - ID_PRESET_SOLID);
+            if (!info->hSubMenu && info->wID >= ID_SHELL_TASKBAR && info->wID <= ID_SHELL_SOLID)
+                item->checked = shellItemChecked(appContext, info->wID);
+            if (info->hSubMenu && GetMenuItemID(info->hSubMenu, 0) == ID_PANEL_SHELL_ALPHA)
+                item->checked = shellItemChecked(appContext, ID_PANEL_SHELL_ALPHA);
             if (info->hSubMenu && GetMenuItemID(info->hSubMenu, 0) == ID_PANEL_ALPHA)
                 item->checked = appContext->settings.preset == PRESET_CUSTOM;
         }
@@ -69,12 +73,28 @@ static void saveMenuAlpha(int value) {
     repaintTrayMenu();
 }
 
+/* Two rows share the slider: windows, which must stay visible, and the shell
+ * backgrounds, which may become fully clear. */
+static boolean isAlphaPanel(UINT id) { return id == ID_PANEL_ALPHA || id == ID_PANEL_SHELL_ALPHA; }
+static int minimumPanelAlpha(UINT id) { return id == ID_PANEL_SHELL_ALPHA ? 0 : 60; }
+static int currentPanelAlpha(UINT id) {
+    return id == ID_PANEL_SHELL_ALPHA ? appContext->settings.shellAlpha : getCurrentAlpha(appContext);
+}
+
+static void savePanelAlpha(UINT id, int value) {
+    if (id != ID_PANEL_SHELL_ALPHA) { saveMenuAlpha(value); return; }
+    setShellAlpha(appContext, value);
+    repaintTrayMenu();
+}
+
 static void changeMenuAlpha(TrayMenuPopup* popup, int index, POINT point) {
     ScreenToClient(popup->window, &point);
     RECT rect = popup->rows[index];
     int top = rect.top + 60, bottom = rect.bottom - 24;
+    UINT id = popup->items[index].wID;
+    int range = 255 - minimumPanelAlpha(id);
     if (bottom > top)
-        saveMenuAlpha(255 - ((point.y - top) * 195 + (bottom - top) / 2) / (bottom - top));
+        savePanelAlpha(id, 255 - ((point.y - top) * range + (bottom - top) / 2) / (bottom - top));
 }
 
 static void startMenuRecording(HWND window, UINT id) {
@@ -90,17 +110,18 @@ static void drawEditableMenuRow(DRAWITEMSTRUCT* draw, UINT id) {
     HGDIOBJ font = SelectObject(draw->hDC, uiFont);
     SetBkMode(draw->hDC, TRANSPARENT);
     FillRect(draw->hDC, &rect, alphaDarkBrush);
-    if (id == ID_PANEL_ALPHA) {
+    if (isAlphaPanel(id)) {
+        int alpha = currentPanelAlpha(id), minimum = minimumPanelAlpha(id);
         WCHAR value[80];
         swprintf(value, 80, L"%s  %u", effectiveLanguage(appContext) == LANGUAGE_KOREAN ? L"불투명도" : L"Opacity",
-            (unsigned)getCurrentAlpha(appContext));
+            (unsigned)alpha);
         RECT title = rect; title.top += 12; title.bottom = title.top + 24;
         SetTextColor(draw->hDC, UI_TEXT);
         DrawTextW(draw->hDC, value, -1, &title, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
         RECT track = {(rect.left + rect.right) / 2 - 3, rect.top + 60,
             (rect.left + rect.right) / 2 + 3, rect.bottom - 24};
         paintTrayCard(draw->hDC, track, UI_BORDER, UI_BORDER);
-        int y = track.top + ((255 - getCurrentAlpha(appContext)) * (track.bottom - track.top)) / 195;
+        int y = track.top + ((255 - alpha) * (track.bottom - track.top)) / (255 - minimum);
         RECT active = track; active.top = y;
         paintTrayCard(draw->hDC, active, UI_ACCENT, UI_ACCENT);
         RECT knob = {track.left - 5, y - 8, track.right + 5, y + 8};
@@ -109,7 +130,7 @@ static void drawEditableMenuRow(DRAWITEMSTRUCT* draw, UINT id) {
         SetTextColor(draw->hDC, UI_MUTED);
         DrawTextW(draw->hDC, L"255", -1, &limit, DT_CENTER | DT_SINGLELINE);
         limit.top = rect.bottom - 18; limit.bottom = rect.bottom;
-        DrawTextW(draw->hDC, L"60", -1, &limit, DT_CENTER | DT_SINGLELINE);
+        DrawTextW(draw->hDC, minimum ? L"60" : L"0", -1, &limit, DT_CENTER | DT_SINGLELINE);
     } else {
         int action = menuRecordingAction(id);
         WCHAR shortcut[128];
@@ -161,7 +182,7 @@ static void measureTrayMenuRow(MENUITEMINFOW* info, HDC dc, int* width, int* hei
     if (item) GetTextExtentPoint32W(dc, item->text, (int)wcslen(item->text), &size);
     *height = item && item->separator ? 11 : 32;
     *width = size.cx + 80;
-    if (info->wID == ID_PANEL_ALPHA) { *width = 188; *height = 240; }
+    if (isAlphaPanel(info->wID)) { *width = 188; *height = 240; }
     if (menuRecordingAction(info->wID)) { *width = 328; *height = 64; }
 }
 
@@ -236,7 +257,7 @@ static boolean openTrayMenuPopup(TrayMenuState* state, HMENU menu, int level, PO
         level ? state->popups[0].window : state->owner, NULL, GetModuleHandle(NULL), popup);
     if (!popup->window) return false;
     state->count = level + 1;
-    if (popup->items[0].wID == ID_PANEL_ALPHA || menuRecordingAction(popup->items[0].wID))
+    if (isAlphaPanel(popup->items[0].wID) || menuRecordingAction(popup->items[0].wID))
         inlineEditorWindow = popup->window;
     appContext->transparency.apply(&appContext->transparency, popup->window, getCurrentAlpha(appContext));
     ShowWindow(popup->window, level ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
@@ -330,13 +351,13 @@ static void trayMenuPointer(TrayMenuState* state, UINT message, POINT point) {
         popup->submenuOrigin = point;
     selectTrayMenuRow(popup, index, true);
     UINT id = popup->items[index].wID;
-    if (id == ID_PANEL_ALPHA && message == WM_LBUTTONDOWN) {
+    if (isAlphaPanel(id) && message == WM_LBUTTONDOWN) {
         inlineEditorWindow = popup->window;
         alphaDragging = true;
         changeMenuAlpha(popup, index, point);
     } else if (message == WM_LBUTTONUP || message == WM_RBUTTONUP) {
         if (menuRecordingAction(id)) startMenuRecording(popup->window, id);
-        else if (id != ID_PANEL_ALPHA && !popup->items[index].hSubMenu) finishTrayMenu(id);
+        else if (!isAlphaPanel(id) && !popup->items[index].hSubMenu) finishTrayMenu(id);
     }
 }
 
@@ -351,9 +372,10 @@ static void trayMenuKey(TrayMenuState* state, UINT key) {
         return;
     }
     if (recordingAction) return;
-    if (popup->items[0].wID == ID_PANEL_ALPHA && (key == VK_UP || key == VK_DOWN || key == VK_HOME || key == VK_END)) {
-        int alpha = getCurrentAlpha(appContext);
-        saveMenuAlpha(key == VK_HOME ? 255 : key == VK_END ? 60 : alpha + (key == VK_UP ? 1 : -1));
+    if (isAlphaPanel(popup->items[0].wID) && (key == VK_UP || key == VK_DOWN || key == VK_HOME || key == VK_END)) {
+        UINT id = popup->items[0].wID;
+        int alpha = currentPanelAlpha(id);
+        savePanelAlpha(id, key == VK_HOME ? 255 : key == VK_END ? minimumPanelAlpha(id) : alpha + (key == VK_UP ? 1 : -1));
     } else if (key == VK_UP || key == VK_DOWN || key == VK_HOME || key == VK_END) {
         int index = key == VK_HOME ? -1 : key == VK_END ? 0 : popup->selected;
         int direction = (key == VK_UP || key == VK_END) ? -1 : 1;
@@ -374,7 +396,7 @@ static void trayMenuKey(TrayMenuState* state, UINT key) {
                 if (trayMenuRowEnabled(child, i)) { selectTrayMenuRow(child, i, false); break; }
         } else if (key != VK_RIGHT) {
             if (menuRecordingAction(item->wID)) startMenuRecording(popup->window, item->wID);
-            else if (item->wID != ID_PANEL_ALPHA) finishTrayMenu(item->wID);
+            else if (!isAlphaPanel(item->wID)) finishTrayMenu(item->wID);
         }
     }
 }
@@ -402,7 +424,7 @@ static LRESULT CALLBACK trayMenuProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
                 draw.itemState = i == popup->selected ? ODS_SELECTED : 0;
                 if (popup->items[i].fState & (MFS_DISABLED | MFS_GRAYED)) draw.itemState |= ODS_DISABLED;
                 UINT id = popup->items[i].wID;
-                if (id == ID_PANEL_ALPHA || menuRecordingAction(id)) drawEditableMenuRow(&draw, id);
+                if (isAlphaPanel(id) || menuRecordingAction(id)) drawEditableMenuRow(&draw, id);
                 else if (popup->items[i].dwItemData) {
                     int direction = popup->openDirection;
                     if (i == popup->selected && state->count > popup->level + 1)

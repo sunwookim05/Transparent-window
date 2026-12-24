@@ -7,6 +7,10 @@ Push-Location $PSScriptRoot
 try {
     New-Item -ItemType Directory -Path build -Force | Out-Null
     $resourceObject = 'build/app_res.build.o'
+    # Attached to the Windows 11 shell processes; app.rc embeds it below.
+    & gcc src/ShellTap.c -shared -Iinc -O2 -s -o build/ShellTap.dll -static-libgcc `
+        -lole32 -loleaut32 -luuid -luser32 -lruntimeobject -Wall -Wextra
+    if ($LASTEXITCODE -ne 0) { throw 'Shell module build failed.' }
     & windres res/app.rc -O coff -o $resourceObject
     if ($LASTEXITCODE -ne 0) { throw 'Resource build failed.' }
 
@@ -17,7 +21,7 @@ try {
         'src/Settings.c', 'src/Transparency.c', 'src/Tracker.c'
     )
     & gcc @sources $resourceObject -Iinc -o $OutputPath -mwindows `
-        -luser32 -lgdi32 -lshell32 -lcomctl32 -lwinhttp -lshlwapi -ldwmapi -Wall -Wextra
+        -luser32 -lgdi32 -lshell32 -lcomctl32 -lwinhttp -lshlwapi -ldwmapi -lole32 -Wall -Wextra
     if ($LASTEXITCODE -ne 0) { throw 'Application build failed.' }
 } finally {
     Pop-Location

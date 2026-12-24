@@ -2,10 +2,11 @@
 #include <assert.h>
 #include "../inc/Settings.h"
 
-enum { FIELD_COUNT = 9 };
+enum { FIELD_COUNT = 13 };
 static const char* fieldNames[FIELD_COUNT] = {
     "ExplorerAuto", "PopupTransparency", "StartupEnabled", "Preset", "CustomAlpha",
-    "ApplyModifiers", "RestoreModifiers", "AdjustModifiers", "Language"
+    "ApplyModifiers", "RestoreModifiers", "AdjustModifiers", "Language",
+    "TaskbarTransparency", "StartTransparency", "NotificationTransparency", "ShellAlpha"
 };
 typedef struct {
     DWORD type, size;
@@ -15,6 +16,7 @@ typedef struct {
 static StoredValue stored[FIELD_COUNT];
 static LSTATUS openResult;
 static int openCalls, queryCalls, closeCalls, writeCalls;
+static boolean allowWrites;
 static HKEY mockKey(void) { return (HKEY)(ULONG_PTR)0x1234; }
 
 static LSTATUS WINAPI mockRegOpenKeyExA(HKEY root, LPCSTR path, DWORD options, REGSAM access, PHKEY key) {
@@ -56,6 +58,7 @@ static LSTATUS WINAPI mockRegCreateKeyExA(HKEY key, LPCSTR subkey, DWORD reserve
         DWORD options, REGSAM access, const LPSECURITY_ATTRIBUTES security, PHKEY result, LPDWORD disposition) {
     (void)key; (void)subkey; (void)reserved; (void)className; (void)options;
     (void)access; (void)security; (void)result; (void)disposition;
+    if (allowWrites) { *result = mockKey(); return ERROR_SUCCESS; }
     writeCalls++;
     assert(!"Settings load must not create registry keys");
     return ERROR_ACCESS_DENIED;
@@ -64,6 +67,17 @@ static LSTATUS WINAPI mockRegCreateKeyExA(HKEY key, LPCSTR subkey, DWORD reserve
 static LSTATUS WINAPI mockRegSetValueExA(HKEY key, LPCSTR name, DWORD reserved,
         DWORD type, const BYTE* data, DWORD size) {
     (void)key; (void)name; (void)reserved; (void)type; (void)data; (void)size;
+    if (allowWrites) {
+        for (int i = 0; i < FIELD_COUNT; i++) {
+            if (strcmp(name, fieldNames[i])) continue;
+            assert(size <= sizeof(stored[i].data));
+            stored[i].type = type; stored[i].size = size; stored[i].result = ERROR_SUCCESS;
+            memcpy(stored[i].data, data, size);
+            writeCalls++;
+            return ERROR_SUCCESS;
+        }
+        assert(!"Unexpected saved setting name");
+    }
     writeCalls++;
     assert(!"Settings load must not write registry values");
     return ERROR_ACCESS_DENIED;
@@ -108,6 +122,10 @@ static DWORD fieldValue(const Settings* settings, int index) {
         case 6: return settings->restoreModifiers;
         case 7: return settings->adjustModifiers;
         case 8: return settings->language;
+        case 9: return settings->taskbarTransparency;
+        case 10: return settings->startTransparency;
+        case 11: return settings->notificationTransparency;
+        case 12: return settings->shellAlpha;
     }
     assert(!"Invalid setting index");
     return 0;
@@ -152,14 +170,16 @@ int main(void) {
     loadChecked(&settings);
     assertUnchanged(&settings, &defaults);
 
-    DWORD valid[FIELD_COUNT] = {0, 1, 0, PRESET_CUSTOM, 60, 15, HOTKEY_MOD_WIN, 5, LANGUAGE_KOREAN};
+    DWORD valid[FIELD_COUNT] = {0, 1, 0, PRESET_CUSTOM, 60, 15, HOTKEY_MOD_WIN, 5, LANGUAGE_KOREAN, 1, 1, 1, 90};
     resetRegistry();
     for (int i = 0; i < FIELD_COUNT; i++) storeValue(i, REG_DWORD, sizeof(DWORD), valid[i]);
     settings = new_Settings();
     loadChecked(&settings);
     for (int i = 0; i < FIELD_COUNT; i++) assert(fieldValue(&settings, i) == valid[i]);
 
-    for (int i = 0; i < 3; i++) {
+    int booleans[] = {0, 1, 2, 9, 10, 11};
+    for (size_t n = 0; n < sizeof(booleans) / sizeof(booleans[0]); n++) {
+        int i = booleans[n];
         checkValidValue(i, 0); checkValidValue(i, 1);
         checkInvalidValue(i, 2); checkInvalidValue(i, 256); checkInvalidValue(i, MAXDWORD);
     }
@@ -174,6 +194,10 @@ int main(void) {
     }
     for (DWORD language = LANGUAGE_SYSTEM; language <= LANGUAGE_KOREAN; language++) checkValidValue(8, language);
     checkInvalidValue(8, LANGUAGE_KOREAN + 1); checkInvalidValue(8, MAXDWORD);
+    // Unlike windows, shell backgrounds may be fully clear.
+    DWORD shellAlphas[] = {0, 1, 59, 128, 255};
+    for (size_t i = 0; i < sizeof(shellAlphas) / sizeof(shellAlphas[0]); i++) checkValidValue(12, shellAlphas[i]);
+    checkInvalidValue(12, 256); checkInvalidValue(12, MAXDWORD);
 
     DWORD malformedSizes[] = {0, 1, 2, 3, 5, 8};
     DWORD wrongTypes[] = {REG_NONE, REG_SZ, REG_BINARY, REG_QWORD};
@@ -195,6 +219,21 @@ int main(void) {
         settings = new_Settings(); defaults = settings;
         loadChecked(&settings); assertUnchanged(&settings, &defaults);
     }
+
+    // Everything that is saved loads back unchanged.
+    resetRegistry();
+    settings = new_Settings();
+    for (int i = 0; i < FIELD_COUNT; i++) storeValue(i, REG_DWORD, sizeof(DWORD), valid[i]);
+    loadChecked(&settings);
+    resetRegistry();
+    allowWrites = true;
+    settings.save(&settings);
+    allowWrites = false;
+    assert(writeCalls == FIELD_COUNT);
+    writeCalls = closeCalls = 0;
+    defaults = new_Settings();
+    loadChecked(&defaults);
+    assertUnchanged(&defaults, &settings);
 
     // A malformed load retains the caller's current settings, not just defaults.
     resetRegistry();
