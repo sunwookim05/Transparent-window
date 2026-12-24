@@ -64,7 +64,10 @@ static DWORD WINAPI testUi(void* parameter) {
     requestA->snapshot.pendingApproval=requestB->snapshot.pendingApproval=TRUE;
     requestA->snapshot.pendingRequestId=107; requestB->snapshot.pendingRequestId=205;
     lstrcpyW(requestA->snapshot.pendingName,L"PC-A"); lstrcpyW(requestB->snapshot.pendingName,L"PC-NEW");
-    refreshDashboard(); assert(dashboard.pendingRequestId == 107);
+    ShowWindow(dashboard.window,SW_HIDE);
+    SendMessageW(app.trayWindow,WM_SHARE_CHANGED,0,0);
+    assert(IsWindowVisible(dashboard.window) && dashboard.page == 1 && IsWindowVisible(dashControl(DASH_SHARE_ALLOW)));
+    assert(dashboard.pendingRequestId == 107);
     dashboard.clickedRequestId=107; requestA->snapshot.pendingRequestId=108;
     SendMessageW(dashControl(DASH_SHARE_ALLOW),BM_CLICK,0,0); assert(!requestA->approval && !requestB->approval);
     SendMessageW(dashControl(DASH_SHARE_ALLOW),BM_CLICK,0,0); assert(requestA->approval == 1 && !requestB->approval);

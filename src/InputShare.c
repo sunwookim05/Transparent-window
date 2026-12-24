@@ -54,7 +54,7 @@ struct InputShare {
     BOOL enteredFromLeft;
     ShareGroup* group;
     InputShare* groupRoot;
-    BOOL facade;
+    BOOL facade, inbound;
     int linkIndex, deviceIndex, sensitivity, remainderX, remainderY;
     volatile LONG working;
     SOCKET incoming;
@@ -76,7 +76,7 @@ static void shareGroupDisconnect(InputShare* root, BOOL all);
 static void shareGroupReturn(InputShare* root);
 static BOOL shareGroupClaim(InputShare* link, const WCHAR* name);
 static void shareGroupPaired(InputShare* link, BOOL server);
-static BOOL shareGroupClaimControl(InputShare* link);
+static InputShareError shareGroupClaimControl(InputShare* link);
 static void shareGroupControlOff(InputShare* link, LONG previous);
 static void shareGroupGranted(InputShare* link);
 static BOOL shareGroupPacket(InputShare* link, ShareTls* tls, const SharePacket* packet);
@@ -569,14 +569,20 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
     return error;
 }
 
+#ifndef SHARE_CONNECT_RESOLVE
+#define SHARE_CONNECT_RESOLVE GetAddrInfoW
+#endif
+#ifndef SHARE_CONNECT_LOCAL_ADDRESS
+#define SHARE_CONNECT_LOCAL_ADDRESS shareLocalAddress
+#endif
 static SOCKET shareConnectSocket(InputShare* self, const WCHAR* target, InputShareError* error) {
     ADDRINFOW hints={0}, *addresses=NULL;
     hints.ai_family=AF_INET; hints.ai_socktype=SOCK_STREAM; hints.ai_protocol=IPPROTO_TCP;
     WCHAR port[16]; swprintf(port,16,L"%d",INPUT_SHARE_PORT);
-    if (GetAddrInfoW(target,port,&hints,&addresses)) { *error=SHARE_NETWORK_ERROR; return INVALID_SOCKET; }
+    if (SHARE_CONNECT_RESOLVE(target,port,&hints,&addresses)) { *error=SHARE_NETWORK_ERROR; return INVALID_SOCKET; }
     SOCKET connected=INVALID_SOCKET; *error=SHARE_NOT_LOCAL;
     for (ADDRINFOW* item=addresses;item && !shareStopped(self->stop) && self->enabled;item=item->ai_next) {
-        if (item->ai_addrlen < sizeof(struct sockaddr_in) || !shareLocalAddress(((struct sockaddr_in*)item->ai_addr)->sin_addr)) continue;
+        if (item->ai_addrlen < sizeof(struct sockaddr_in) || !SHARE_CONNECT_LOCAL_ADDRESS(((struct sockaddr_in*)item->ai_addr)->sin_addr)) continue;
         *error=SHARE_NETWORK_ERROR;
         SOCKET socket=WSASocketW(AF_INET,SOCK_STREAM,IPPROTO_TCP,NULL,0,WSA_FLAG_NO_HANDLE_INHERIT);
         if (socket == INVALID_SOCKET) continue;
@@ -584,7 +590,7 @@ static SOCKET shareConnectSocket(InputShare* self, const WCHAR* target, InputSha
         int result=connect(socket,item->ai_addr,(int)item->ai_addrlen);
         if (result == 0 || (WSAGetLastError() == WSAEWOULDBLOCK && socketWait(socket,TRUE,self->abort,GetTickCount64()+5000))) {
             int status=1, size=sizeof(status);
-            if (!getsockopt(socket,SOL_SOCKET,SO_ERROR,(char*)&status,&size) && !status) { connected=socket; break; }
+            if (!getsockopt(socket,SOL_SOCKET,SO_ERROR,(char*)&status,&size) && !status) { connected=socket; *error=SHARE_OK; break; }
         }
         closesocket(socket);
     }

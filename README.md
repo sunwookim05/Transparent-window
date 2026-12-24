@@ -113,7 +113,7 @@ The settings window itself uses the same opacity as Explorer. Moving the slider 
 ![Four-in-a-row PC layout](docs/images/1.3.0/pc-row-en.png)
 ![2×2 PC layout](docs/images/1.3.0/pc-grid-en.png)
 
-1. Update **every sharing PC to 1.3.0 or later**. The new four-PC protocol is incompatible with 1.2.x. Use a private network profile on the same local network.
+1. Update **every sharing PC to 1.3.2 or later** for the connection fixes. Versions 1.3.0–1.3.1 could close a successful outgoing TCP connection before starting TLS. The four-PC protocol is incompatible with 1.2.x. Use a private network profile on the same local network.
 2. Left-click each tray icon, open **PC sharing**, and enable sharing.
 3. Select a remote tile, enter the other PC's **computer name**, and click **Connect**. Repeat for up to three remote PCs. Review the requesting name/address and click **Allow sharing** on each receiving PC once; there is no secret key to enter.
 4. Choose **Four in a row** or **2×2** and drag the tiles, including this PC, into position. A focused tile also supports **Ctrl + arrow keys**. Layout and positions are saved separately on each PC. Configure the peers you want to control from each source PC; layouts are not automatically copied to other machines.
@@ -132,7 +132,7 @@ To change the shortcut, click **Record screen-edge shortcut** in PC sharing, or 
 
 The app creates its device identity automatically with Windows cryptography and remembers approved peer certificates. When sharing is enabled it adds a TCP 49433 firewall rule restricted to the application, **private networks**, and **LocalSubnet**. Disabling sharing closes its listener and removes that rule. No network listener or identity is created while sharing has never been enabled.
 
-Validation includes four production sharing managers on one PC with real Windows TLS connections and recorded input injection: three simultaneous peers, row/grid handovers, held-key cleanup, competing controllers, per-link reconnects and capacity limits. Private-desktop UI tests cover layout dragging, sensitivity, approvals, shortcut recording, and shared Explorer/settings-window opacity. The layout screenshots show saved offline example names, not physical connections. Four physical PCs still need confirmation; see [1.3.0 notes](docs/releases/1.3.0.md).
+Validation uses the production TCP connection routine and real Windows TLS with recorded input injection: first incoming approval, simultaneous two-PC Connect, control in either direction, three simultaneous peers, row/grid handovers, held-key cleanup, competing controllers, per-link reconnects and capacity limits. Private-desktop UI tests cover layout dragging, sensitivity, automatic approval-window opening, shortcut recording, and shared Explorer/settings-window opacity. The layout screenshots show saved offline example names, not physical connections. Four physical PCs still need confirmation; see [1.3.2 notes](docs/releases/1.3.2.md).
 
 ## Screenshots
 

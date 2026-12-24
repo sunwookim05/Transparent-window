@@ -142,7 +142,10 @@ static const WCHAR* dashShareStatus(const InputShareSnapshot* snapshot) {
             case SHARE_IDENTITY_ERROR: return dashText(L"PC 인증에 실패했습니다. 두 PC에서 앱을 확인하세요.",L"PC authentication failed. Check the app on both PCs.");
             case SHARE_PROTOCOL_ERROR: return dashText(L"공유할 PC를 모두 최신 버전으로 업데이트하세요.",L"Update all sharing PCs to the latest version.");
             case SHARE_CAPACITY: return dashText(L"이 PC를 포함해 최대 4대까지 등록할 수 있습니다.",L"Up to four PCs, including this one, can be registered.");
-            case SHARE_BUSY: return dashText(L"다른 PC에서 조작 중입니다.",L"Another PC is currently in control.");
+            case SHARE_BUSY: return dashText(L"상대 PC의 진행 중인 조작을 끝내고 다시 시도하세요.",L"Finish the other PC's current control session, then try again.");
+            case SHARE_EDGES_DISABLED: return dashText(L"상대 PC의 화면 경계 넘김을 켜세요.",L"Turn on screen-edge switching on the other PC.");
+            case SHARE_RECORDING_ACTIVE: return dashText(L"상대 PC에서 단축키 녹화를 끝내세요.",L"Finish shortcut recording on the other PC.");
+            case SHARE_PEER_NOT_READY: return dashText(L"상대 PC가 조작 요청을 거절했습니다. 상대 설정·복귀 상태를 확인하세요.",L"The other PC declined control. Check its settings and return control locally.");
             default: return dashText(L"연결할 수 없습니다. PC 이름, 공유 사용, 개인 네트워크 설정을 확인하세요.",L"Cannot connect. Check the name, sharing switch and private network on both PCs.");
         }
     }

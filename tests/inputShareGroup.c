@@ -2,6 +2,7 @@
  * Schannel is real; input, DNS, identity lifetime and firewall effects are isolated. */
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <assert.h>
 #include <stdio.h>
@@ -15,7 +16,7 @@ static UINT WINAPI recordInput(UINT count,LPINPUT inputs,int size) {
 static SHORT WINAPI noKeys(int key) { (void)key; return 0; }
 static BOOL fixtureIdentity(void* identity,const WCHAR* name);
 static void fixtureClose(void* identity) { (void)identity; }
-static SOCKET fixtureConnect(InputShare* link,const WCHAR* name,InputShareError* error);
+static INT WSAAPI fixtureResolve(PCWSTR name,PCWSTR service,const ADDRINFOW* hints,PADDRINFOW* addresses);
 #ifdef SHARE_GROUP_DEBUG
 static void tracePacket(void* link,const void* packet);
 #endif
@@ -24,7 +25,8 @@ static void tracePacket(void* link,const void* packet);
 #define SHARE_SEND_INPUT recordInput
 #define GetAsyncKeyState noKeys
 #define SHARE_GROUP_LOCAL_ADDRESS(address) ((ntohl((address).s_addr)>>24) == 127)
-#define SHARE_GROUP_CONNECT fixtureConnect
+#define SHARE_CONNECT_RESOLVE fixtureResolve
+#define SHARE_CONNECT_LOCAL_ADDRESS(address) ((ntohl((address).s_addr)>>24) == 127)
 #define SHARE_GROUP_IDENTITY_OPEN fixtureIdentity
 #define SHARE_GROUP_IDENTITY_CLOSE fixtureClose
 #ifdef SHARE_GROUP_DEBUG
@@ -34,6 +36,8 @@ static void tracePacket(void* link,const void* packet);
 
 static const WCHAR* nodeNames[]={L"CONTROLLER",L"DESKTOP-B",L"DESKTOP-C",L"DESKTOP-D"};
 static InputShare* nodes[4]; static ShareIdentity identities[4];
+static HANDLE simultaneousConnect;
+static volatile LONG simultaneousResolvers;
 static const char* stage="configuration";
 #ifdef SHARE_GROUP_DEBUG
 static void tracePacket(void* object,const void* value) {
@@ -47,20 +51,17 @@ static BOOL fixtureIdentity(void* destination,const WCHAR* name) {
     for (int i=0;i<4;i++) if (!lstrcmpiW(name,nodeNames[i])) { *(ShareIdentity*)destination=identities[i]; return TRUE; }
     return FALSE;
 }
-static SOCKET fixtureConnect(InputShare* link,const WCHAR* name,InputShareError* error) {
-    *error=SHARE_NETWORK_ERROR;
-    for (int i=0;i<4;i++) if (!lstrcmpiW(name,nodeNames[i])) {
-        SOCKET socket=WSASocketW(AF_INET,SOCK_STREAM,IPPROTO_TCP,NULL,0,WSA_FLAG_NO_HANDLE_INHERIT); if (socket == INVALID_SOCKET) return socket;
-        struct sockaddr_in address={.sin_family=AF_INET,.sin_port=htons(nodes[i]->group->listenPort),.sin_addr={.s_addr=htonl(INADDR_LOOPBACK)}};
-        u_long nonblocking=1; ioctlsocket(socket,FIONBIO,&nonblocking);
-        int result=connect(socket,(struct sockaddr*)&address,sizeof(address));
-        if (!result || (WSAGetLastError() == WSAEWOULDBLOCK && socketWait(socket,TRUE,link->abort,GetTickCount64()+3000))) {
-            int status=1,size=sizeof(status);
-            if (!getsockopt(socket,SOL_SOCKET,SO_ERROR,(char*)&status,&size) && !status) { *error=SHARE_OK; return socket; }
-        }
-        closesocket(socket); return INVALID_SOCKET;
+static INT WSAAPI fixtureResolve(PCWSTR name,PCWSTR service,const ADDRINFOW* hints,PADDRINFOW* addresses) {
+    (void)service;
+    if (simultaneousConnect && (!lstrcmpiW(name,nodeNames[0]) || !lstrcmpiW(name,nodeNames[1]))) {
+        if (InterlockedIncrement(&simultaneousResolvers) == 2) SetEvent(simultaneousConnect);
+        assert(WaitForSingleObject(simultaneousConnect,5000) == WAIT_OBJECT_0);
     }
-    return INVALID_SOCKET;
+    for (int i=0;i<4;i++) if (!lstrcmpiW(name,nodeNames[i])) {
+        WCHAR port[16]; swprintf(port,16,L"%u",nodes[i]->group->listenPort);
+        return GetAddrInfoW(L"127.0.0.1",port,hints,addresses);
+    }
+    return WSAHOST_NOT_FOUND;
 }
 static void waitMode(InputShare* root,int device) {
     ULONGLONG until=GetTickCount64()+10000; InputShareSnapshot state;
@@ -174,6 +175,55 @@ static void checkDeferredHandoff(void) {
     for (int i=0;i<3;i++) { group->links[i]->connected=FALSE; group->links[i]->working=FALSE; }
     root->enabled=FALSE; InputShare_destroy(root); RegDeleteTreeW(HKEY_CURRENT_USER,testRoot);
 }
+static void checkSimultaneousTwoPeers(void) {
+    stage="two-PC simultaneous connect";
+    for (int i=0;i<2;i++) {
+        assert(identityOpen(&identities[i],nodeNames[i],TRUE));
+        if (i) pinFixture(&identities[i],nodeNames[i]);
+        nodes[i]=InputShare_create(NULL,0); assert(nodes[i] && !nodes[i]->enabled);
+        lstrcpynW(nodes[i]->snapshot.localName,nodeNames[i],INPUT_SHARE_NAME);
+        for (int j=0;j<3;j++) lstrcpynW(nodes[i]->group->links[j]->snapshot.localName,nodeNames[i],INPUT_SHARE_NAME);
+        swprintf(nodes[i]->group->settingsKey,512,L"%ls\\Two%d",testRoot,i); nodes[i]->group->listenPort=0;
+        InputShare_setAutoReconnect(nodes[i],FALSE);
+    }
+    for (int i=0;i<2;i++) InputShare_enable(nodes[i],TRUE);
+    ULONGLONG until=GetTickCount64()+10000;
+    while ((!nodes[0]->group->listening || !nodes[1]->group->listening) && GetTickCount64() < until) Sleep(5);
+    assert(nodes[0]->group->listening && nodes[1]->group->listening);
+    // A completely unregistered incoming computer must reach the root snapshot.
+    assert(InputShare_connect(nodes[0],nodeNames[1]));
+    InputShareSnapshot pending; until=GetTickCount64()+10000;
+    do { InputShare_snapshot(nodes[1],&pending); if (pending.pendingApproval) break; Sleep(5); } while (GetTickCount64() < until);
+    assert(pending.pendingApproval && pending.pendingRequestId && pending.pendingComputer == 1);
+    assert(!wcscmp(pending.pendingName,nodeNames[0]) && !wcscmp(pending.computers[1].name,nodeNames[0]));
+    assert(InputShare_approveRequest(nodes[1],pending.pendingRequestId,TRUE));
+    waitConnections(nodes[0],2); waitConnections(nodes[1],2);
+    InputShare_disconnect(nodes[0]); InputShare_disconnect(nodes[1]);
+    until=GetTickCount64()+5000;
+    while ((groupDeviceLink(nodes[0]->group,1) || groupDeviceLink(nodes[1]->group,1)) && GetTickCount64() < until) Sleep(5);
+    assert(!groupDeviceLink(nodes[0]->group,1) && !groupDeviceLink(nodes[1]->group,1));
+    simultaneousConnect=CreateEventW(NULL,TRUE,FALSE,NULL); simultaneousResolvers=0; assert(simultaneousConnect);
+    assert(InputShare_connect(nodes[0],nodeNames[1]) && InputShare_connect(nodes[1],nodeNames[0]));
+    waitConnections(nodes[0],2); waitConnections(nodes[1],2);
+    CloseHandle(simultaneousConnect); simultaneousConnect=NULL;
+    // The single surviving connection carries input in either direction.
+    edge(nodes[0],SHARE_RIGHT); waitMode(nodes[0],1); assert(nodes[1]->control == 2);
+    InputShare* outgoing=groupDeviceLink(nodes[0]->group,1); assert(outgoing && outgoing->control == 1);
+    SharePacket staleBusy=sharePacket(SP_BUSY,(LONG)outgoing->controlToken,SHARE_BUSY,0,0);
+    assert(shareGroupPacket(outgoing,NULL,&staleBusy) && outgoing->control == 1 && nodes[0]->control == 1);
+    InputShare_return(nodes[0]); waitMode(nodes[0],0);
+    until=GetTickCount64()+5000; while (nodes[1]->control && GetTickCount64() < until) Sleep(5); assert(!nodes[1]->control);
+    InputShare_setEdgeSwitching(nodes[1],FALSE); edge(nodes[0],SHARE_RIGHT); waitMode(nodes[0],0);
+    InputShare_snapshot(nodes[0],&pending); assert(pending.error == SHARE_EDGES_DISABLED && pending.connectedComputers == 2);
+    InputShare_setEdgeSwitching(nodes[1],TRUE); InputShare_recordHotkey(nodes[1],TRUE);
+    edge(nodes[0],SHARE_RIGHT); waitMode(nodes[0],0);
+    InputShare_snapshot(nodes[0],&pending); assert(pending.error == SHARE_RECORDING_ACTIVE && pending.connectedComputers == 2);
+    InputShare_recordHotkey(nodes[1],FALSE);
+    edge(nodes[1],SHARE_RIGHT); waitMode(nodes[1],1); assert(nodes[0]->control == 2);
+    InputShare_return(nodes[1]); waitMode(nodes[1],0);
+    for (int i=0;i<2;i++) { InputShare_destroy(nodes[i]); nodes[i]=NULL; identityClose(&identities[i]); }
+    RegDeleteTreeW(HKEY_CURRENT_USER,testRoot);
+}
 static void checkFourNodes(void) {
     for (int i=0;i<4;i++) {
         assert(identityOpen(&identities[i],nodeNames[i],TRUE)); pinFixture(&identities[i],nodeNames[i]);
@@ -231,7 +281,7 @@ static void checkFourNodes(void) {
     ShareIdentity outsiderIdentity={0}; assert(identityOpen(&outsiderIdentity,L"OUTSIDER",TRUE));
     InputShare* outsider=shareCreatePeer(NULL,0,FALSE); assert(outsider); outsider->enabled=TRUE;
     lstrcpyW(outsider->snapshot.localName,L"OUTSIDER"); InputShareError outsideError=SHARE_OK;
-    SOCKET outsideSocket=fixtureConnect(outsider,nodeNames[0],&outsideError); assert(outsideSocket != INVALID_SOCKET);
+    SOCKET outsideSocket=shareConnectSocket(outsider,nodeNames[0],&outsideError); assert(outsideSocket != INVALID_SOCKET && outsideError == SHARE_OK);
     ShareTls* outsideTls=calloc(1,sizeof(*outsideTls)); assert(outsideTls); outsideTls->socket=outsideSocket; outsideTls->stop=outsider->abort;
     assert(tlsHandshake(outsideTls,&outsiderIdentity,FALSE,nodeNames[0]));
     assert(!sharePair(outsider,outsideTls,FALSE,nodeNames[0],L"127.0.0.1") && outsider->snapshot.error == SHARE_CAPACITY);
@@ -255,9 +305,9 @@ int main(void) {
     _set_error_mode(_OUT_TO_STDERR);
     swprintf(testRoot,256,L"Software\\SystemTransparency.Tests\\Group-%lu",GetCurrentProcessId());
     WSADATA winsock; assert(!WSAStartup(MAKEWORD(2,2),&winsock));
-    checkConfiguration(); checkForgottenApprovals(); checkDeferredHandoff(); checkFourNodes();
+    checkConfiguration(); checkForgottenApprovals(); checkDeferredHandoff(); checkSimultaneousTwoPeers(); checkFourNodes();
     for (int i=0;i<injectedCount;i++) assert((injected[i].type == INPUT_MOUSE ? injected[i].mi.dwExtraInfo : injected[i].ki.dwExtraInfo) == SHARE_INPUT_MARK);
     RegDeleteTreeW(HKEY_CURRENT_USER,testRoot); WSACleanup();
-    puts("Four-PC sharing: production managers/workers over real TLS, three simultaneous peers, row/grid and vertical handovers, held input cleanup, deferred FIFO and stale acknowledgements, controller arbitration, fractional sensitivity, isolated retries, retry off/manual disconnect, saved layout and bounded shutdown passed.");
+    puts("PC sharing: production TCP connector and real TLS, unregistered incoming approval, simultaneous two-PC Connect without retry, bidirectional control, three peers, row/grid handovers, input cleanup/order, controller arbitration, fractional sensitivity, isolated retries, saved layout and shutdown passed.");
     return 0;
 }

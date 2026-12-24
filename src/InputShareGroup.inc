@@ -17,6 +17,7 @@ struct ShareGroup {
     DWORD transferButtons, generation, transferGeneration, transferSide, transferPosition, originSide, originPosition;
     ULONGLONG retryAt[INPUT_SHARE_COMPUTERS], deadline;
     ULONGLONG busyUntil;
+    InputShareError busyError;
     unsigned failures[INPUT_SHARE_COMPUTERS];
     InputShareStatus states[INPUT_SHARE_COMPUTERS];
     InputShareError errors[INPUT_SHARE_COMPUTERS];
@@ -122,7 +123,7 @@ static void shareGroupSnapshot(InputShare* root,InputShareSnapshot* snapshot) {
     InputShareComputer* selected=&snapshot->computers[group->selected];
     snapshot->status=snapshot->pendingApproval ? SHARE_APPROVAL : selected->status;
     snapshot->error=selected->error; lstrcpynW(snapshot->peerName,selected->name,INPUT_SHARE_NAME);
-    if (group->busyUntil > now) { snapshot->status=SHARE_FAILED; snapshot->error=SHARE_BUSY; }
+    if (group->busyUntil > now) { snapshot->status=SHARE_FAILED; snapshot->error=group->busyError; }
     if (root->snapshot.status == SHARE_FAILED && root->snapshot.error != SHARE_OK) {
         snapshot->status=SHARE_FAILED; snapshot->error=root->snapshot.error;
     }
@@ -321,7 +322,7 @@ static BOOL groupAssignLocked(ShareGroup* group,int device,SOCKET incoming) {
     for (int i=0;i<3;i++) {
         InputShare* link=group->links[i];
         if (link->working || link->connected || link->closing || !link->enabled) continue;
-        link->deviceIndex=device; link->incoming=incoming; link->reservedName[0]=0;
+        link->deviceIndex=device; link->incoming=incoming; link->inbound=incoming != INVALID_SOCKET; link->reservedName[0]=0;
         if (device > 0) {
             lstrcpynW(link->target,group->names[device],INPUT_SHARE_NAME);
             group->states[device]=SHARE_CONNECTING; group->errors[device]=SHARE_OK;
@@ -488,15 +489,28 @@ static DWORD WINAPI shareGroupListener(void* parameter) {
 static BOOL shareGroupClaim(InputShare* link,const WCHAR* name) {
     ShareGroup* group=link->group; BOOL valid=TRUE; int device=-1;
     AcquireSRWLockExclusive(&group->lock);
-    for (int i=0;i<3;i++) {
-        InputShare* other=group->links[i];
-        if (other != link && other->working && *other->reservedName && groupNamesEqual(name,other->reservedName)) valid=FALSE;
+    if (link->disconnect || !link->groupRoot->enabled || link->groupRoot->closing) {
+        ReleaseSRWLockExclusive(&group->lock); return FALSE;
     }
     for (int i=1;i<4;i++) if (*group->names[i] && groupNamesEqual(name,group->names[i])) device=i;
-    if (device > 0) {
-        InputShare* existing=groupDeviceLink(group,device); if (existing && existing != link) valid=FALSE;
-    } else for (int i=1;i<4;i++) if (!*group->names[i] && !groupDeviceLink(group,i)) { device=i; break; }
-    if (device < 1 || !link->groupRoot->enabled || link->groupRoot->closing) valid=FALSE;
+    for (int i=0;i<3;i++) {
+        InputShare* other=group->links[i];
+        if (other == link || (!other->working && !other->connected) || other->disconnect) continue;
+        if ((device > 0 && other->deviceIndex == device) || (*other->reservedName && groupNamesEqual(name,other->reservedName))) {
+            /* Concurrent Connect on both PCs must choose the same socket.
+             * The ordinally smaller certificate name keeps its outgoing job.
+             * Established sessions and visible approvals are never replaced. */
+            BOOL preferInbound=CompareStringOrdinal(link->groupRoot->snapshot.localName,-1,name,-1,TRUE) == CSTR_GREATER_THAN;
+            InputShareSnapshot previous; InputShare_snapshot(other,&previous);
+            if (other->connected || previous.pendingApproval || other->inbound == link->inbound || link->inbound != preferInbound) valid=FALSE;
+            else {
+                other->deviceIndex=-1; other->reservedName[0]=0;
+                InterlockedExchange(&other->disconnect,1); SetEvent(other->abort); SetEvent(other->wake);
+            }
+        }
+    }
+    if (device < 1) for (int i=1;i<4;i++) if (!*group->names[i] && !groupDeviceLink(group,i)) { device=i; break; }
+    if (device < 1) valid=FALSE;
     if (valid) { link->deviceIndex=device; lstrcpynW(link->reservedName,name,INPUT_SHARE_NAME); }
     ReleaseSRWLockExclusive(&group->lock); return valid;
 }
@@ -616,13 +630,15 @@ static void shareGroupCancel(InputShare* root,BOOL warp) {
     shareNotify(root);
 }
 static void shareGroupReturn(InputShare* root) { shareGroupCancel(root,TRUE); }
-static BOOL shareGroupClaimControl(InputShare* link) {
-    ShareGroup* group=link->group; InputShare* root=link->groupRoot; BOOL claimed=FALSE;
+static InputShareError shareGroupClaimControl(InputShare* link) {
+    ShareGroup* group=link->group; InputShare* root=link->groupRoot; InputShareError error=SHARE_OK;
     AcquireSRWLockExclusive(&group->lock);
-    if (root->enabled && root->edgeSwitching && !root->recordingHotkey && !root->closing && group->active < 0 && !group->pending) {
-        group->active=link->linkIndex; InterlockedExchange(&root->control,2); claimed=TRUE;
-    }
-    ReleaseSRWLockExclusive(&group->lock); return claimed;
+    if (!root->enabled || root->closing) error=SHARE_PEER_NOT_READY;
+    else if (!root->edgeSwitching) error=SHARE_EDGES_DISABLED;
+    else if (root->recordingHotkey) error=SHARE_RECORDING_ACTIVE;
+    else if (group->active >= 0 || group->pending) error=SHARE_BUSY;
+    else { group->active=link->linkIndex; InterlockedExchange(&root->control,2); }
+    ReleaseSRWLockExclusive(&group->lock); return error;
 }
 static void shareGroupControlOff(InputShare* link,LONG previous) {
     (void)previous;
@@ -787,8 +803,8 @@ static BOOL shareGroupPacket(InputShare* link,ShareTls* tls,const SharePacket* p
         case SP_PING: return TRUE;
         case SP_TAKE: {
             if (packet->a > 65535 || packet->b > SHARE_UP || !packet->c) return FALSE;
-            if (link->control || link->requestControl || !shareGroupClaimControl(link))
-                return packetWrite(tls,sharePacket(SP_BUSY,(LONG)packet->c,0,0,0));
+            InputShareError error=link->control || link->requestControl ? SHARE_BUSY : shareGroupClaimControl(link);
+            if (error != SHARE_OK) return packetWrite(tls,sharePacket(SP_BUSY,(LONG)packet->c,error,0,0));
             link->controlToken=packet->c; link->entrySide=packet->b; link->edgeReported=0; shareReleaseHeld(link);
             link->receivedPoint=groupEntry(link->screen,packet->b,packet->a);
             if (!shareWarp(link->screen,link->receivedPoint.x,link->receivedPoint.y)) return FALSE;
@@ -796,16 +812,18 @@ static BOOL shareGroupPacket(InputShare* link,ShareTls* tls,const SharePacket* p
             BOOL accepted=group->active == link->linkIndex && root->control == 2 && root->edgeSwitching && !link->releaseControl;
             if (accepted) InterlockedExchange(&link->control,2);
             ReleaseSRWLockExclusive(&group->lock);
-            if (!accepted) { shareControlOff(link); return packetWrite(tls,sharePacket(SP_BUSY,(LONG)packet->c,0,0,0)); }
+            if (!accepted) { shareControlOff(link); return packetWrite(tls,sharePacket(SP_BUSY,(LONG)packet->c,SHARE_PEER_NOT_READY,0,0)); }
             shareNotify(link); return packetWrite(tls,sharePacket(SP_GRANT,(LONG)link->controlToken,0,0,0));
         }
         case SP_GRANT:
             if (packet->a != link->controlToken || !link->requestControl || link->control) return TRUE;
             return shareBeginSending(link,tls);
         case SP_BUSY:
-            if (packet->a == link->controlToken) {
+            if (packet->a == link->controlToken && link->requestControl) {
                 shareControlOff(link);
-                AcquireSRWLockExclusive(&group->lock); group->busyUntil=GetTickCount64()+2000; ReleaseSRWLockExclusive(&group->lock); shareNotify(root);
+                AcquireSRWLockExclusive(&group->lock);
+                group->busyError=packet->b == SHARE_BUSY || packet->b == SHARE_EDGES_DISABLED || packet->b == SHARE_RECORDING_ACTIVE ? (InputShareError)packet->b : SHARE_PEER_NOT_READY;
+                group->busyUntil=GetTickCount64()+2000; ReleaseSRWLockExclusive(&group->lock); shareNotify(root);
             }
             return TRUE;
         case SP_RETURN:
