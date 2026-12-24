@@ -174,8 +174,8 @@ static void dashPaintContent(HDC dc) {
     int width=max(420,bounds.right-8);
     if (dashboard.page == 0) {
         dashWrite(dc,dashText(L"Explorer · 창 투명도",L"Explorer / window transparency"),dashRect(0,24,width-224,28),dashboard.bodyFont,DASH_INK,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
-        dashWrite(dc,dashText(L"0% 불투명",L"0% opaque"),dashRect(0,94,width/2,18),dashboard.smallFont,DASH_DIM,DT_SINGLELINE);
-        dashWrite(dc,dashText(L"76%까지",L"Up to 76%"),dashRect(width/2,94,width/2,18),dashboard.smallFont,DASH_DIM,DT_RIGHT|DT_SINGLELINE);
+        dashWrite(dc,dashText(L"60 · 가장 투명",L"60 · most transparent"),dashRect(0,94,width/2,18),dashboard.smallFont,DASH_DIM,DT_SINGLELINE);
+        dashWrite(dc,dashText(L"255 · 불투명",L"255 · opaque"),dashRect(width/2,94,width/2,18),dashboard.smallFont,DASH_DIM,DT_RIGHT|DT_SINGLELINE);
         dashLine(dc,124,width);
         dashWrite(dc,dashText(L"시스템 배경",L"System backgrounds"),dashRect(0,134,width,20),dashboard.smallFont,DASH_DIM,DT_SINGLELINE);
         dashWrite(dc,dashText(L"꺼짐 = Windows 기본",L"Off = Windows default"),dashRect(width/2,134,width/2,20),dashboard.smallFont,DASH_DIM,DT_RIGHT|DT_SINGLELINE);
@@ -209,8 +209,8 @@ static void refreshDashboard(void) {
     if (!dashboard.window || !appContext || dashboard.syncing) return;
     dashboard.syncing=TRUE; App* app=appContext;
     SendMessageW(dashControl(DASH_PRESET),CB_SETCURSEL,app->settings.preset,0);
-    dashSetSlider(dashControl(DASH_WINDOW_ALPHA),dashTransparency(getCurrentAlpha(app)));
-    WCHAR value[64]; swprintf(value,64,L"%d%%",dashTransparency(getCurrentAlpha(app)));
+    dashSetSlider(dashControl(DASH_WINDOW_ALPHA),getCurrentAlpha(app));
+    WCHAR value[64]; swprintf(value,64,L"%u",getCurrentAlpha(app));
     dashSetText(dashControl(DASH_VALUE_BASE+SHELL_AREA_COUNT),value);
     for (int i=0;i<SHELL_AREA_COUNT;i++) {
         BOOL supported=shellAreaSupported((ShellArea)i),enabled=*shellAreaSetting(app,(ShellArea)i);
@@ -286,7 +286,7 @@ static void dashBuildControls(void) {
     StringId presets[]={STR_PRESET_SOLID,STR_PRESET_SOFT,STR_PRESET_GLASS,STR_PRESET_GHOST,STR_CUSTOM_ALPHA};
     for (int i=0;i<5;i++) SendMessageW(dashControl(DASH_PRESET),CB_ADDSTRING,0,(LPARAM)tr(presets[i]));
     dashAdd(TRACKBAR_CLASSW,L"",TBS_HORZ|TBS_NOTICKS,DASH_WINDOW_ALPHA);
-    SendMessageW(dashControl(DASH_WINDOW_ALPHA),TBM_SETRANGE,TRUE,MAKELPARAM(0,76));
+    SendMessageW(dashControl(DASH_WINDOW_ALPHA),TBM_SETRANGE,TRUE,MAKELPARAM(60,255));
     dashAdd(L"STATIC",L"",SS_RIGHT|SS_CENTERIMAGE,DASH_VALUE_BASE+SHELL_AREA_COUNT);
     for (int i=0;i<SHELL_AREA_COUNT;i++) {
         dashAdd(L"STATIC",L"",SS_RIGHT|SS_CENTERIMAGE,DASH_VALUE_BASE+i);
@@ -455,10 +455,10 @@ static LRESULT CALLBACK dashboardProc(HWND window,UINT message,WPARAM w,LPARAM l
     if (!app) return DefWindowProcW(window,message,w,l);
     if (message == WM_HSCROLL && !dashboard.syncing) {
         int id=GetDlgCtrlID((HWND)l),value=(int)SendMessageW((HWND)l,TBM_GETPOS,0,0);
-        if (id == DASH_WINDOW_ALPHA && value != dashTransparency(getCurrentAlpha(app))) saveMenuAlpha(dashAlpha(value,TRUE));
+        if (id == DASH_WINDOW_ALPHA && value != getCurrentAlpha(app)) saveMenuAlpha(value);
         if (id >= DASH_SHELL_SLIDER && id < DASH_SHELL_SLIDER+SHELL_AREA_COUNT) {
             ShellArea area=(ShellArea)(id-DASH_SHELL_SLIDER);
-            if (*shellAreaSetting(app,area) && value != dashTransparency(*shellAreaAlpha(app,area))) setShellAlpha(app,area,dashAlpha(value,FALSE));
+            if (*shellAreaSetting(app,area) && value != dashTransparency(*shellAreaAlpha(app,area))) setShellAlpha(app,area,dashAlpha(value));
         }
         if (id == DASH_SHARE_SENSITIVITY) InputShare_setSensitivity(app->inputShare,value);
         refreshDashboard(); return 0;

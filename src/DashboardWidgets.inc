@@ -13,9 +13,8 @@ static void dashSetText(HWND window,const WCHAR* text) {
     if (wcscmp(current,text)) SetWindowTextW(window,text);
 }
 static int dashTransparency(BYTE alpha) { return transparencyPercent(alpha); }
-static BYTE dashAlpha(int percent,BOOL window) {
-    if (window && percent >= 76) return 60;
-    return (BYTE)max(window ? 60 : 0,min(255,255-(max(0,min(100,percent))*255+50)/100));
+static BYTE dashAlpha(int percent) {
+    return (BYTE)max(0,min(255,255-(max(0,min(100,percent))*255+50)/100));
 }
 static void dashPaintToggle(HWND window,HDC dc) {
     RECT bounds; GetClientRect(window,&bounds); fillUiRect(dc,&bounds,DASH_BG);

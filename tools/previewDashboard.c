@@ -15,6 +15,7 @@ static WCHAR previewShareRoot[256];
 #define WM_PREVIEW_RECORD (WM_APP+113)
 #define WM_PREVIEW_EXAMPLE (WM_APP+114)
 #define WM_PREVIEW_LAYOUT (WM_APP+115)
+#define WM_PREVIEW_ALPHA (WM_APP+116)
 static App previewApp;
 static HWND previewBackdrop;
 static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l) {
@@ -49,6 +50,13 @@ static LRESULT CALLBACK previewProc(HWND window,UINT message,WPARAM w,LPARAM l) 
         refreshDashboard(); return 0;
     }
     if (message == WM_PREVIEW_PAGE) { if (activeTrayMenu) finishTrayMenu(0); showDashboard(&previewApp,(int)w); ShowWindow(dashboard.window,SW_SHOW); return 0; }
+    if (message == WM_PREVIEW_ALPHA) {
+        RECT frame; GetWindowRect(dashboard.window,&frame); ShowWindow(dashboard.window,SW_HIDE);
+        HMENU alpha=CreatePopupMenu(); resetMenuItems();
+        appendDarkMenu(alpha,MF_STRING,ID_PANEL_ALPHA,tr(STR_CUSTOM_ALPHA),false,false);
+        trackTrayContextMenu(alpha,(POINT){frame.left+200,frame.top+140},window); DestroyMenu(alpha);
+        ShowWindow(dashboard.window,SW_SHOW); return 0;
+    }
     if (message == WM_PREVIEW_SHORTCUTS) {
         TransparencyPreset previous=previewApp.settings.preset; previewApp.settings.preset=PRESET_SOLID;
         HMENU keys=CreatePopupMenu(); resetMenuItems();
@@ -74,6 +82,7 @@ int main(int argc,char** argv) {
         if (!strcmp(argv[1],"--record-shortcut")) SendMessageW(owner,WM_PREVIEW_RECORD,0,0);
         if (!strcmp(argv[1],"--example") && argc > 2) SendMessageW(owner,WM_PREVIEW_EXAMPLE,atoi(argv[2]),0);
         if (!strcmp(argv[1],"--layout") && argc > 2) SendMessageW(owner,WM_PREVIEW_LAYOUT,!strcmp(argv[2],"grid"),0);
+        if (!strcmp(argv[1],"--window-alpha")) PostMessageW(owner,WM_PREVIEW_ALPHA,0,0);
         return 0;
     }
     swprintf(previewShareRoot,256,L"Software\\SystemTransparency.Preview\\InputShare-%lu",GetCurrentProcessId());

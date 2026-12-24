@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = 'docs/images/1.3.0')
+param([string]$OutputDirectory = 'docs/images/1.3.1',[switch]$AlphaOnly)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 Add-Type -AssemblyName System.Drawing
@@ -79,7 +79,8 @@ try {
     [DashboardCapture]::SetForegroundWindow($window) | Out-Null
     foreach ($language in @('ko','en')) {
         & ./build/previewDashboard.exe --language $language
-        foreach ($page in @(0,1,2)) {
+        $pages = if ($AlphaOnly) { @(0) } else { @(0,1,2) }
+        foreach ($page in $pages) {
             & ./build/previewDashboard.exe --page $page
             Start-Sleep -Milliseconds 400
             $name = if ($page -eq 2) { "settings-$language.png" } elseif ($page -eq 1) { "pc-sharing-$language.png" } else { "dashboard-$language.png" }
@@ -97,6 +98,15 @@ try {
                 }
             }
         }
+        if ($AlphaOnly) {
+            & ./build/previewDashboard.exe --window-alpha
+            Start-Sleep -Milliseconds 400
+            $popup = [DashboardCapture]::FindSurface($helper.Id,'TransparencyContextSurface')
+            if (!$popup) { throw 'Window alpha preview unavailable.' }
+            Save-NativeCapture $popup (Join-Path $destination "window-alpha-$language.png") -FromScreen
+            & ./build/previewDashboard.exe --page 0
+            continue
+        }
         & ./build/previewDashboard.exe --shortcuts
         Start-Sleep -Milliseconds 400
         $popup = [DashboardCapture]::FindSurface($helper.Id,'TransparencyContextSurface')
@@ -108,7 +118,8 @@ try {
         & ./build/previewDashboard.exe --page 1
         Start-Sleep -Milliseconds 150
     }
-    Write-Output "Captured sixteen production dashboard/settings/shortcut views, including both PC layouts, in $destination"
+    $viewCount = if ($AlphaOnly) { 6 } else { 16 }
+    Write-Output "Captured $viewCount production UI views in $destination"
 } finally {
     if ($helper -and !$helper.HasExited) { & ./build/previewDashboard.exe --close; $helper.WaitForExit(5000) | Out-Null }
     [DashboardCapture]::ShowWindow($originalWindow,9) | Out-Null

@@ -131,8 +131,10 @@ static void drawEditableMenuRow(DRAWITEMSTRUCT* draw, UINT id) {
     if (isAlphaPanel(id)) {
         int alpha = currentPanelAlpha(id), minimum = minimumPanelAlpha(id);
         WCHAR value[80];
-        swprintf(value, 80, L"%ls  %d%%", effectiveLanguage(appContext) == LANGUAGE_KOREAN ? L"투명도" : L"Transparency",
-            transparencyPercent((BYTE)alpha));
+        if (isShellAlphaPanel(id))
+            swprintf(value,80,L"%ls  %d%%",effectiveLanguage(appContext) == LANGUAGE_KOREAN ? L"투명도" : L"Transparency",transparencyPercent((BYTE)alpha));
+        else
+            swprintf(value,80,L"%ls  %d",effectiveLanguage(appContext) == LANGUAGE_KOREAN ? L"알파" : L"Alpha",alpha);
         RECT title = rect; title.top += 12; title.bottom = title.top + 24;
         SetTextColor(draw->hDC, UI_TEXT);
         DrawTextW(draw->hDC, value, -1, &title, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
@@ -146,9 +148,9 @@ static void drawEditableMenuRow(DRAWITEMSTRUCT* draw, UINT id) {
         paintTrayCard(draw->hDC, knob, UI_TEXT, UI_TEXT);
         RECT limit = rect; limit.top += 38; limit.bottom = limit.top + 18;
         SetTextColor(draw->hDC, UI_MUTED);
-        DrawTextW(draw->hDC, L"0%", -1, &limit, DT_CENTER | DT_SINGLELINE);
+        DrawTextW(draw->hDC, minimum ? L"255" : L"0%", -1, &limit, DT_CENTER | DT_SINGLELINE);
         limit.top = rect.bottom - 18; limit.bottom = rect.bottom;
-        DrawTextW(draw->hDC, minimum ? L"76%" : L"100%", -1, &limit, DT_CENTER | DT_SINGLELINE);
+        DrawTextW(draw->hDC, minimum ? L"60" : L"100%", -1, &limit, DT_CENTER | DT_SINGLELINE);
     } else if (id == ID_PANEL_SHARE_KEY) {
         InputShareSnapshot share; InputShare_snapshot(appContext->inputShare,&share);
         WCHAR shortcut[128]; shareKeyText(&share,shortcut,128);

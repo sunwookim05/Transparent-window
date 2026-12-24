@@ -71,17 +71,29 @@ static DWORD WINAPI checkDashboard(void* parameter) {
         assert(dashboardSaves == before && !*shellAreaSetting(&app,(ShellArea)area) && *shellAreaAlpha(&app,(ShellArea)area) == expectedAlpha[area]);
     }
     int before=dashboardSaves;
-    SendMessageW(dashControl(DASH_WINDOW_ALPHA),TBM_SETPOS,TRUE,50);
+    assert(SendMessageW(dashControl(DASH_WINDOW_ALPHA),TBM_GETRANGEMIN,0,0) == 60);
+    assert(SendMessageW(dashControl(DASH_WINDOW_ALPHA),TBM_GETRANGEMAX,0,0) == 255);
+    SendMessageW(dashControl(DASH_WINDOW_ALPHA),TBM_SETPOS,TRUE,127);
     SendMessageW(dashboard.window,WM_HSCROLL,TB_THUMBPOSITION,(LPARAM)dashControl(DASH_WINDOW_ALPHA));
     assert(app.settings.preset == PRESET_CUSTOM && app.settings.customAlpha == 127 && dashboardSaves == before+1);
     assert(GetLayeredWindowAttributes(original,NULL,&dashboardAlpha,&dashboardFlags) && dashboardAlpha == 127);
+    // Every alpha is selectable without percentage rounding, on both windows.
+    for (int alpha=60;alpha<=255;alpha++) {
+        SendMessageW(dashControl(DASH_WINDOW_ALPHA),TBM_SETPOS,TRUE,alpha);
+        SendMessageW(dashboard.window,WM_HSCROLL,TB_THUMBPOSITION,(LPARAM)dashControl(DASH_WINDOW_ALPHA));
+        assert(app.settings.customAlpha == alpha);
+        assert(GetLayeredWindowAttributes(original,NULL,&dashboardAlpha,&dashboardFlags) && dashboardAlpha == alpha);
+        assert(GetLayeredWindowAttributes(explorer,NULL,&explorerAlpha,&dashboardFlags) && explorerAlpha == alpha);
+        WCHAR displayed[32],expected[32]; swprintf(expected,32,L"%d",alpha);
+        GetWindowTextW(dashControl(DASH_VALUE_BASE+SHELL_AREA_COUNT),displayed,32); assert(!wcscmp(displayed,expected));
+    }
     SendMessageW(dashControl(DASH_PRESET),CB_SETCURSEL,PRESET_GHOST,0); command(DASH_PRESET,CBN_SELCHANGE);
     assert(app.settings.preset == PRESET_GHOST && getCurrentAlpha(&app) == 80);
     assert(GetLayeredWindowAttributes(original,NULL,&dashboardAlpha,&dashboardFlags) && dashboardAlpha == 80);
     before=dashboardSaves;
     SendMessageW(dashboard.window,WM_HSCROLL,TB_ENDTRACK,(LPARAM)dashControl(DASH_WINDOW_ALPHA));
     assert(dashboardSaves == before && app.settings.preset == PRESET_GHOST && getCurrentAlpha(&app) == 80);
-    WCHAR percent[64]; GetWindowTextW(dashControl(DASH_VALUE_BASE+SHELL_AREA_COUNT),percent,64); assert(!wcscmp(percent,L"69%"));
+    WCHAR alphaText[64]; GetWindowTextW(dashControl(DASH_VALUE_BASE+SHELL_AREA_COUNT),alphaText,64); assert(!wcscmp(alphaText,L"80"));
     SendMessageW(dashControl(DASH_PRESET),CB_SETCURSEL,(WPARAM)-1,0); command(DASH_PRESET,CBN_SELCHANGE);
     assert(app.settings.preset == PRESET_GHOST);
     SendMessageW(GetDlgItem(dashboard.window,DASH_NAV_GENERAL),BM_CLICK,0,0);
@@ -120,6 +132,6 @@ int main(void) {
     assert(WaitForSingleObject(thread,30000) == WAIT_OBJECT_0);
     DWORD code=1; GetExitCodeThread(thread,&code); CloseHandle(thread); CloseDesktop(desktop);
     if (code) return 1;
-    puts("Dashboard: custom frame and drag, three tabs, shared Explorer/settings opacity, six percentage sliders, disabled/default rows, exact preset preservation, selectors, recording, language, window reuse and scrolling passed on a private desktop.");
+    puts("Dashboard: custom frame and drag, three tabs, exact Explorer alpha 60..255 on both windows, six shell percentage sliders, disabled/default rows, preset preservation, selectors, recording, language, window reuse and scrolling passed on a private desktop.");
     return 0;
 }

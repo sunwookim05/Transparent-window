@@ -37,16 +37,16 @@ It is written in C with the Win32 API. The app is distributed as a single execut
 - The settings window, tray menu and submenus follow the selected Explorer opacity, including live changes made from either interface.
 - Tray menu opacity is applied when the menu opens; hovering or clicking is not required.
 - English and Korean UI language support.
-- Transparency presets:
-  - `Solid`: 0% transparent
-  - `Soft`: 22% transparent
-  - `Glass`: 41% transparent
-  - `Ghost`: 69% transparent
-  - `Custom Alpha`: 0–76% for windows.
+- Explorer/window alpha presets:
+  - `Solid`: 255
+  - `Soft`: 200
+  - `Glass`: 150
+  - `Ghost`: 80
+  - `Custom Alpha`: **60–255**, one alpha unit per step; 60 is most transparent and 255 is opaque.
 - Custom Alpha submenu with:
   - dark UI
   - vertical draggable slider
-  - live percentage display and immediate saving
+  - live alpha display and immediate saving
   - live updates to enabled Explorer and popup transparency targets.
 - Six independent system background controls on Windows 11: taskbar, hidden tray icons, Start/Search, notifications/calendar, quick settings, and the media card.
   - Each has its own switch, presets, and a live 0–100% transparency slider.
@@ -82,7 +82,7 @@ The app then runs from the system tray and automatically starts on future logins
 
 Left-click the tray icon to open the dashboard. Right-click it for the existing compact menu.
 
-- Open `Setting > Preset > Custom Alpha` to adjust the vertical slider inside the submenu. Drag upward for less transparency or downward for more. The percentage also updates Explorer and the settings window immediately. Up/Down adjust by one alpha step and Home/End select the endpoints.
+- Open `Setting > Preset > Custom Alpha` to adjust the vertical slider inside the submenu. Drag upward toward **255** for less transparency or downward toward **60** for more. Explorer and the settings window update immediately. Up/Down adjust by one alpha step; Home selects 255 and End selects 60.
 - Open `Setting > Hotkeys` and click a shortcut combination directly inside the submenu to record, then hold modifier keys and middle-click (Apply/Restore) or scroll (Adjust). Recordings save immediately. Duplicate Apply/Restore combinations are rejected. Click the combination again or press Escape to cancel recording.
 - The context menu stays open while adjusting the slider and recording shortcuts. Click outside to dismiss the menu. Escape cancels recording first, then returns through the menu levels. No separate settings windows open.
 - Submenus prefer a consistent leftward cascade with a slight upward offset. Placement stays within the clicked monitor, and diagonal pointer travel preserves the submenu briefly instead of switching neighboring rows.
@@ -93,7 +93,7 @@ Left-click the tray icon to open the dashboard. Right-click it for the existing 
 - `Setting > Hotkeys`: record shortcut modifier keys inside the submenu.
 - `Setting > Language`: choose System default, English, or Korean.
 - `Setting > Preset`: choose the transparency level used by automatic mode and the apply-preset shortcut.
-- `Setting > Preset > Custom Alpha`: choose a window transparency up to 76%.
+- `Setting > Preset > Custom Alpha`: choose Explorer/window alpha from **60 to 255**.
 - `Setting > System Backgrounds > [area]`: open **Taskbar**, **Hidden Tray Icons**, **Start / Search**, **Notifications / Calendar**, **Quick Settings**, or **Media Card**. Each submenu has **Enable Transparency**, five presets (**Clear** 100%, **Ghost** 69%, **Glass** 41%, **Soft** 22%, **Solid** 0%), and **Custom Alpha** (0–100%). Selecting a value enables only that area. Turning it off restores the Windows appearance and remembers its value.
 - For example, set **Taskbar → Clear**, **Quick Settings → Solid**, and **Media Card → Ghost** to give each its own appearance.
 - `Setting > Uninstall`: remove the installed executable, startup task, app registry settings, and bundled certificate registration.
@@ -104,11 +104,11 @@ Release history: [all versions](docs/releases/README.md).
 
 ## Dashboard and PC sharing
 
-The compact settings window has no standard Windows title bar. Drag its top bar to move, resize from an edge, and close with **×** or Escape to keep the tray app running. **Transparency** controls Explorer's shared window preset and six independent shell backgrounds; **Settings** contains automatic modes, startup, language, and shortcut recording. Both the window and right-click menu show transparency as a percentage: **0% opaque → 100% clear**. Window transparency is capped at 76%.
+The compact settings window has no standard Windows title bar. Drag its top bar to move, resize from an edge, and close with **×** or Escape to keep the tray app running. **Transparency** controls Explorer's shared window preset and six independent shell backgrounds; **Settings** contains automatic modes, startup, language, and shortcut recording. Explorer/window controls show exact **alpha 60–255** in both interfaces: **60 most transparent, 255 opaque**. Each integer is selectable. System backgrounds use **0% opaque → 100% clear**.
 
 The settings window itself uses the same opacity as Explorer. Moving the slider or choosing a preset in either interface updates the window, enabled Explorer targets, and open tray menu immediately. Existing saved alpha values are retained.
 
-![Minimal settings with independent values](docs/images/1.2.3/dashboard-values-en.png)
+![Exact Explorer alpha and independent background values](docs/images/1.3.1/dashboard-values-en.png)
 ![General settings and shortcuts](docs/images/1.2.3/settings-en.png)
 ![Four-in-a-row PC layout](docs/images/1.3.0/pc-row-en.png)
 ![2×2 PC layout](docs/images/1.3.0/pc-grid-en.png)
@@ -159,7 +159,7 @@ Actual Windows 11 captures using the production menu and shell module. The blue 
 <details>
 <summary>Window opacity, hotkeys, and language options</summary>
 
-![Window opacity slider](docs/images/1.1.19/window-slider.png)
+![Window alpha slider, 60–255](docs/images/1.3.1/window-alpha-en.png)
 ![Configurable shortcut combinations](docs/images/1.1.19/hotkeys.png)
 ![Language options](docs/images/1.1.19/language.png)
 
