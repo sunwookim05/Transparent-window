@@ -4,16 +4,26 @@
 
 #define INPUT_SHARE_NAME 256
 #define INPUT_SHARE_PORT 49433
+#define INPUT_SHARE_COMPUTERS 4
 typedef struct InputShare InputShare;
+typedef enum { SHARE_LAYOUT_ROW, SHARE_LAYOUT_GRID } InputShareLayout;
 typedef enum {
     SHARE_OFF, SHARE_READY, SHARE_CONNECTING, SHARE_APPROVAL,
-    SHARE_CONNECTED, SHARE_FAILED
+    SHARE_CONNECTED, SHARE_FAILED, SHARE_RECONNECTING
 } InputShareStatus;
 typedef enum {
     SHARE_OK, SHARE_NAME_INVALID, SHARE_SELF, SHARE_NOT_LOCAL,
     SHARE_NETWORK_ERROR, SHARE_IDENTITY_ERROR, SHARE_IDENTITY_CHANGED,
-    SHARE_DENIED, SHARE_TIMEOUT, SHARE_PROTOCOL_ERROR, SHARE_QUEUE_FULL, SHARE_INPUT_ERROR
+    SHARE_DENIED, SHARE_TIMEOUT, SHARE_PROTOCOL_ERROR, SHARE_QUEUE_FULL, SHARE_INPUT_ERROR,
+    SHARE_CAPACITY, SHARE_BUSY
 } InputShareError;
+typedef struct {
+    WCHAR name[INPUT_SHARE_NAME];
+    InputShareStatus status;
+    InputShareError error;
+    BOOL connected, pendingApproval;
+    UINT reconnectSeconds;
+} InputShareComputer;
 typedef struct {
     InputShareStatus status;
     InputShareError error;
@@ -23,6 +33,12 @@ typedef struct {
     UINT hotkeyKey;
     WCHAR localName[INPUT_SHARE_NAME], peerName[INPUT_SHARE_NAME];
     WCHAR pendingName[INPUT_SHARE_NAME], pendingAddress[64];
+    InputShareLayout layout;
+    int order[INPUT_SHARE_COMPUTERS], selectedComputer, activeComputer, connectedComputers, sensitivity;
+    BOOL autoReconnect;
+    DWORD pendingRequestId;
+    int pendingComputer;
+    InputShareComputer computers[INPUT_SHARE_COMPUTERS];
 } InputShareSnapshot;
 
 InputShare* InputShare_create(HWND owner, UINT notification);
@@ -40,6 +56,7 @@ BOOL InputShare_capturesKey(InputShare* self, UINT key);
 BOOL InputShare_setHotkey(InputShare* self, DWORD modifiers, UINT key);
 void InputShare_flushSettings(InputShare* self);
 void InputShare_approve(InputShare* self, BOOL allow);
+BOOL InputShare_approveRequest(InputShare* self, DWORD request, BOOL allow);
 void InputShare_position(InputShare* self, BOOL peerOnLeft);
 void InputShare_forget(InputShare* self);
 void InputShare_reset(InputShare* self);
@@ -47,4 +64,10 @@ void InputShare_removeInstallation(void);
 BOOL InputShare_keyboard(InputShare* self, WPARAM message, const KBDLLHOOKSTRUCT* key);
 BOOL InputShare_mouse(InputShare* self, WPARAM message, const MSLLHOOKSTRUCT* mouse);
 BOOL InputShare_validName(const WCHAR* name);
+BOOL InputShare_setComputer(InputShare* self, int computer, const WCHAR* name);
+void InputShare_selectComputer(InputShare* self, int computer);
+void InputShare_setLayout(InputShare* self, InputShareLayout layout);
+void InputShare_swapPositions(InputShare* self, int first, int second);
+void InputShare_setSensitivity(InputShare* self, int percent);
+void InputShare_setAutoReconnect(InputShare* self, BOOL enabled);
 #endif

@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = 'docs/images/1.2.3')
+param([string]$OutputDirectory = 'docs/images/1.3.0')
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 Add-Type -AssemblyName System.Drawing
@@ -89,6 +89,13 @@ try {
                 Save-NativeCapture $window (Join-Path $destination "dashboard-values-$language.png") -FromScreen
                 & ./build/previewDashboard.exe --example 0
             }
+            if ($page -eq 1) {
+                foreach ($layout in @('row','grid')) {
+                    & ./build/previewDashboard.exe --layout $layout
+                    Start-Sleep -Milliseconds 200
+                    Save-NativeCapture $window (Join-Path $destination "pc-$layout-$language.png") -FromScreen
+                }
+            }
         }
         & ./build/previewDashboard.exe --shortcuts
         Start-Sleep -Milliseconds 400
@@ -101,7 +108,7 @@ try {
         & ./build/previewDashboard.exe --page 1
         Start-Sleep -Milliseconds 150
     }
-    Write-Output "Captured twelve production dashboard/settings/shortcut views in $destination"
+    Write-Output "Captured sixteen production dashboard/settings/shortcut views, including both PC layouts, in $destination"
 } finally {
     if ($helper -and !$helper.HasExited) { & ./build/previewDashboard.exe --close; $helper.WaitForExit(5000) | Out-Null }
     [DashboardCapture]::ShowWindow($originalWindow,9) | Out-Null

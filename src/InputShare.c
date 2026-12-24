@@ -19,13 +19,14 @@
 #endif
 #define SHARE_INPUT_MARK ((ULONG_PTR)0x53545043)
 #define SHARE_MAGIC 0x53545043u
-#define SHARE_VERSION 1u
+#define SHARE_VERSION 2u
 #define SHARE_QUEUE 1024
 typedef enum { SP_HELLO=1, SP_ACCEPT, SP_DENY, SP_PING, SP_TAKE, SP_GRANT,
-    SP_RETURN, SP_MOVE, SP_BUTTON, SP_KEY, SP_BUSY } SharePacketType;
+    SP_RETURN, SP_MOVE, SP_BUTTON, SP_KEY, SP_BUSY, SP_EDGE, SP_RELEASED } SharePacketType;
 typedef struct { DWORD magic, version, type, a, b, c, d, e; } SharePacket;
 typedef struct { SLIST_ENTRY entry; SharePacket packet; } ShareQueueNode;
 typedef struct { WORD scan, flags; BOOL down; } ShareHeldKey;
+typedef struct ShareGroup ShareGroup;
 
 struct InputShare {
     volatile LONG references, enabled, closing, control, requestControl, releaseControl, disconnect;
@@ -51,9 +52,44 @@ struct InputShare {
     ULONGLONG cooldown;
     ShareHeldKey heldKeys[256]; DWORD heldButtons;
     BOOL enteredFromLeft;
+    ShareGroup* group;
+    InputShare* groupRoot;
+    BOOL facade;
+    int linkIndex, deviceIndex, sensitivity, remainderX, remainderY;
+    volatile LONG working;
+    SOCKET incoming;
+    WCHAR reservedName[INPUT_SHARE_NAME];
+    DWORD controlToken, entrySide, physicalButtons;
+    LONG edgeReported;
+    volatile LONG approvalSequence;
 };
 
 #include "InputShareTls.inc"
+
+static InputShare* shareGroupCreate(InputShare* root, BOOL enabled);
+static void shareGroupDestroy(InputShare* root);
+static void shareGroupSnapshot(InputShare* root, InputShareSnapshot* snapshot);
+static void shareGroupSave(InputShare* root);
+static void shareGroupEnable(InputShare* root, BOOL enabled);
+static BOOL shareGroupConnect(InputShare* root, const WCHAR* name);
+static void shareGroupDisconnect(InputShare* root, BOOL all);
+static void shareGroupReturn(InputShare* root);
+static BOOL shareGroupClaim(InputShare* link, const WCHAR* name);
+static void shareGroupPaired(InputShare* link, BOOL server);
+static BOOL shareGroupClaimControl(InputShare* link);
+static void shareGroupControlOff(InputShare* link, LONG previous);
+static void shareGroupGranted(InputShare* link);
+static BOOL shareGroupPacket(InputShare* link, ShareTls* tls, const SharePacket* packet);
+static BOOL shareGroupKeyboard(InputShare* root, WPARAM message, const KBDLLHOOKSTRUCT* key);
+static BOOL shareGroupMouse(InputShare* root, WPARAM message, const MSLLHOOKSTRUCT* mouse);
+static void shareGroupMotion(InputShare* root, LONG dx, LONG dy);
+static DWORD WINAPI shareGroupPeerWorker(void* parameter);
+static void shareGroupPosition(InputShare* root, BOOL left);
+static void shareGroupForget(InputShare* root);
+static void shareGroupReset(InputShare* root);
+static void shareGroupApprove(InputShare* root, BOOL allow);
+static BOOL shareGroupApproveRequest(InputShare* root, DWORD request, BOOL allow);
+static void shareGroupConnectionChanged(InputShare* link);
 
 BOOL InputShare_validName(const WCHAR* name) {
     if (!name || !*name || wcslen(name) >= INPUT_SHARE_NAME || *name == L'.' || *name == L'-') return FALSE;
@@ -97,6 +133,7 @@ static BOOL shareValidHotkey(DWORD modifiers, UINT key) {
 }
 
 static void shareNotify(InputShare* self) {
+    if (self->group && !self->facade) { shareGroupConnectionChanged(self); shareNotify(self->groupRoot); return; }
     HWND owner = self->owner;
     if (owner && !self->closing) PostMessageW(owner,self->notification,0,0);
 }
@@ -109,6 +146,7 @@ static void shareStatus(InputShare* self, InputShareStatus status, InputShareErr
 }
 
 static void shareSave(InputShare* self) {
+    if (self->group && !self->facade) return;
     InputShareSnapshot snapshot; InputShare_snapshot(self,&snapshot);
     HKEY key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,0,NULL,0,KEY_SET_VALUE,NULL,&key,NULL) != ERROR_SUCCESS) return;
@@ -120,6 +158,7 @@ static void shareSave(InputShare* self) {
     RegSetValueExW(key,L"HotkeyKey",0,REG_DWORD,(BYTE*)&self->hotkeyKey,sizeof(DWORD));
     RegSetValueExW(key,L"ComputerName",0,REG_SZ,(BYTE*)snapshot.peerName,(DWORD)((wcslen(snapshot.peerName)+1)*sizeof(WCHAR)));
     RegCloseKey(key);
+    if (self->facade) shareGroupSave(self);
 }
 
 static void shareSavePreferences(InputShare* self) {
@@ -127,6 +166,7 @@ static void shareSavePreferences(InputShare* self) {
     RegSetKeyValueW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,L"EdgeSwitching",REG_DWORD,&edges,sizeof(edges));
     RegSetKeyValueW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,L"HotkeyModifiers",REG_DWORD,&self->hotkeyModifiers,sizeof(DWORD));
     RegSetKeyValueW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,L"HotkeyKey",REG_DWORD,&self->hotkeyKey,sizeof(DWORD));
+    if (self->facade) shareGroupSave(self);
 }
 
 static int shareTrust(const WCHAR* name, const BYTE fingerprint[32], BOOL save) {
@@ -148,10 +188,11 @@ static int shareTrust(const WCHAR* name, const BYTE fingerprint[32], BOOL save) 
 }
 
 static BOOL shareRemember(InputShare* self, const WCHAR* name, const BYTE fingerprint[32], LONG generation) {
-    AcquireSRWLockExclusive(&self->trustLock);
+    InputShare* owner=self->groupRoot ? self->groupRoot : self;
+    AcquireSRWLockExclusive(&owner->trustLock);
     BOOL saved=self->enabled && !self->closing && !self->disconnect && self->trustGeneration == generation &&
         shareTrust(name,fingerprint,TRUE) == 1;
-    ReleaseSRWLockExclusive(&self->trustLock); return saved;
+    ReleaseSRWLockExclusive(&owner->trustLock); return saved;
 }
 
 static BOOL shareLocalAddress(struct in_addr address) {
@@ -212,7 +253,7 @@ static BOOL packetRead(ShareTls* tls, SharePacket* packet, ULONGLONG deadline) {
     DWORD* words=(DWORD*)packet;
     for (unsigned i=0;i<sizeof(*packet)/sizeof(DWORD);i++) words[i]=ntohl(words[i]);
     return packet->magic == SHARE_MAGIC && packet->version == SHARE_VERSION &&
-        packet->type >= SP_HELLO && packet->type <= SP_BUSY &&
+        packet->type >= SP_HELLO && packet->type <= SP_RELEASED &&
         (packet->type == SP_HELLO ? packet->e <= 1 : packet->e == 0);
 }
 
@@ -287,6 +328,7 @@ static void shareControlOff(InputShare* self) {
     InterlockedExchange(&self->requestControl,0);
     shareReleaseHeld(self);
     self->cooldown=GetTickCount64()+700;
+    if (self->group && !self->facade) { shareGroupControlOff(self,previous); shareNotify(self); return; }
     if (previous == 1) shareWarp(self->screen,self->snapshot.peerOnLeft ? self->screen.left+2 : self->screen.right-3,
         self->screen.top+(self->screen.bottom-self->screen.top)/2);
     shareNotify(self);
@@ -294,6 +336,7 @@ static void shareControlOff(InputShare* self) {
 
 static BOOL shareApplyInput(InputShare* self, const SharePacket* packet) {
     if (self->control != 2) return FALSE;
+    if (self->group && packet->d != self->controlToken) return TRUE;
     INPUT input={0};
     if (packet->type == SP_KEY) {
         if (!packet->a || packet->a > 255 || packet->b > 255 || packet->c > 3) return FALSE;
@@ -340,12 +383,15 @@ static BOOL sharePair(InputShare* self, ShareTls* tls, BOOL server, const WCHAR*
     WCHAR name[INPUT_SHARE_NAME]={0}; BYTE fingerprint[32];
     if (!sharePeerCertificate(tls,name,fingerprint) || !lstrcmpiW(name,self->snapshot.localName) ||
         (!server && !shareNameMatches(target,name))) { shareStatus(self,SHARE_FAILED,SHARE_IDENTITY_ERROR); return FALSE; }
+    if (self->group && !shareGroupClaim(self,name)) { packetWrite(tls,sharePacket(SP_DENY,SHARE_CAPACITY,0,0,0)); shareStatus(self,SHARE_FAILED,SHARE_CAPACITY); return FALSE; }
     int trusted=shareTrust(name,fingerprint,FALSE);
     if (trusted < 0) { shareStatus(self,SHARE_FAILED,SHARE_IDENTITY_CHANGED); return FALSE; }
     if (server && !trusted) {
         ResetEvent(self->approvalEvent); InterlockedExchange(&self->approval,0);
         AcquireSRWLockExclusive(&self->stateLock);
         self->snapshot.pendingApproval=TRUE;
+        DWORD sequence=(DWORD)InterlockedIncrement(&self->approvalSequence);
+        self->snapshot.pendingRequestId=self->group ? sequence*4u+(DWORD)self->linkIndex+1u : sequence;
         lstrcpynW(self->snapshot.pendingName,name,INPUT_SHARE_NAME);
         lstrcpynW(self->snapshot.pendingAddress,address,64);
         ReleaseSRWLockExclusive(&self->stateLock);
@@ -364,9 +410,8 @@ static BOOL sharePair(InputShare* self, ShareTls* tls, BOOL server, const WCHAR*
         if (!packetWrite(tls,sharePacket(SP_ACCEPT,0,0,0,0))) return FALSE;
     } else {
         SharePacket answer;
-        if (!packetRead(tls,&answer,GetTickCount64()+50000) || answer.type != SP_ACCEPT) {
-            shareStatus(self,SHARE_FAILED,SHARE_DENIED); return FALSE;
-        }
+        if (!packetRead(tls,&answer,GetTickCount64()+50000)) { shareStatus(self,SHARE_FAILED,SHARE_PROTOCOL_ERROR); return FALSE; }
+        if (answer.type != SP_ACCEPT) { shareStatus(self,SHARE_FAILED,answer.a == SHARE_CAPACITY ? SHARE_CAPACITY : SHARE_DENIED); return FALSE; }
         if (!self->enabled || self->disconnect || self->closing) return FALSE;
         if (!trusted && !shareRemember(self,name,fingerprint,generation)) { shareStatus(self,SHARE_FAILED,SHARE_IDENTITY_ERROR); return FALSE; }
     }
@@ -374,6 +419,7 @@ static BOOL sharePair(InputShare* self, ShareTls* tls, BOOL server, const WCHAR*
     AcquireSRWLockExclusive(&self->stateLock);
     lstrcpynW(self->snapshot.peerName,name,INPUT_SHARE_NAME);
     ReleaseSRWLockExclusive(&self->stateLock);
+    if (self->group) shareGroupPaired(self,server);
     return TRUE;
 }
 
@@ -381,28 +427,32 @@ static BOOL shareBeginSending(InputShare* self, ShareTls* tls) {
     /* Cursor positions in WH_MOUSE_LL are not hardware movement deltas.
      * Raw Input supplies motion even while legacy movement is swallowed. */
     self->rawAbsoluteKnown=FALSE;
-    for (int key=8;key<256;key++) if (self->physicalKeys[key] || (GetAsyncKeyState(key) & 0x8000)) {
+    if (self->releaseControl || !self->requestControl || self->disconnect || !self->enabled || !self->edgeSwitching) return TRUE;
+    for (int key=8;key<256;key++) if (self->physicalKeys[key] || (!self->group && (GetAsyncKeyState(key) & 0x8000))) {
         self->physicalKeys[key]=TRUE;
         DWORD scan=MapVirtualKeyW((UINT)key,MAPVK_VK_TO_VSC_EX);
         DWORD flags=(scan & 0xff00) == 0xe000 ? 2 : 0;
-        if (!packetWrite(tls,sharePacket(SP_KEY,key,scan & 0xff,flags,0))) return FALSE;
+        if (!packetWrite(tls,sharePacket(SP_KEY,key,scan & 0xff,flags,(LONG)self->controlToken))) return FALSE;
         INPUT release={.type=INPUT_KEYBOARD}; release.ki.wVk=(WORD)key;
         release.ki.dwFlags=KEYEVENTF_KEYUP | (flags ? KEYEVENTF_EXTENDEDKEY : 0);
         shareInject(release);
     }
     static const int buttonKeys[]={VK_LBUTTON,VK_RBUTTON,VK_MBUTTON,VK_XBUTTON1,VK_XBUTTON2};
     static const DWORD releases[]={MOUSEEVENTF_LEFTUP,MOUSEEVENTF_RIGHTUP,MOUSEEVENTF_MIDDLEUP,MOUSEEVENTF_XUP,MOUSEEVENTF_XUP};
-    for (int i=0;i<5;i++) if (GetAsyncKeyState(buttonKeys[i]) & 0x8000) {
-        if (!packetWrite(tls,sharePacket(SP_BUTTON,i,0,0,0))) return FALSE;
+    for (int i=0;i<5;i++) if (self->group ? (self->physicalButtons & (1u<<i)) != 0 : (GetAsyncKeyState(buttonKeys[i]) & 0x8000) != 0) {
+        if (!packetWrite(tls,sharePacket(SP_BUTTON,i,0,0,(LONG)self->controlToken))) return FALSE;
         INPUT release={.type=INPUT_MOUSE}; release.mi.dwFlags=releases[i]; release.mi.mouseData=i >= 3 ? (DWORD)(i-2) : 0;
         shareInject(release);
     }
     if (self->releaseControl || !self->requestControl || self->disconnect || !self->enabled || !self->edgeSwitching) return TRUE;
     InterlockedExchange(&self->requestControl,0);
-    InterlockedExchange(&self->control,1); shareNotify(self); return TRUE;
+    InterlockedExchange(&self->control,1);
+    if (self->group) shareGroupGranted(self);
+    shareNotify(self); return TRUE;
 }
 
 static BOOL shareHandlePacket(InputShare* self, ShareTls* tls, const SharePacket* packet) {
+    if (self->group) return shareGroupPacket(self,tls,packet);
     switch (packet->type) {
         case SP_PING: return TRUE;
         case SP_TAKE:
@@ -480,7 +530,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
         if (self->queueFailed) { error=SHARE_QUEUE_FULL; break; }
         if (InterlockedExchange(&self->releaseControl,0)) {
             shareControlOff(self);
-            if (!packetWrite(tls,sharePacket(SP_RETURN,32768,0,0,0))) { error=SHARE_NETWORK_ERROR; break; }
+            if (!packetWrite(tls,sharePacket(SP_RETURN,32768,0,0,(LONG)self->controlToken))) { error=SHARE_NETWORK_ERROR; break; }
         }
         SharePacket packet;
         int sent=0;
@@ -488,6 +538,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
             if (((packet.type == SP_MOVE || packet.type == SP_BUTTON || packet.type == SP_KEY) && self->control != 1) ||
                     (packet.type == SP_TAKE && (!self->requestControl || self->control))) continue;
             else if (!packetWrite(tls,packet)) { error=SHARE_NETWORK_ERROR; break; }
+            else if (self->group && packet.type == SP_RETURN && packet.b == 1) InterlockedExchange(&self->control,0);
         if (error) break;
         ULONGLONG now=GetTickCount64();
         if (now-lastReceived > 6000) { error=SHARE_TIMEOUT; break; }
@@ -554,14 +605,18 @@ static SOCKET shareListen(void) {
 
 static void shareReleaseReference(InputShare* self) {
     if (InterlockedDecrement(&self->references)) return;
+    InputShare* root=self->groupRoot;
     if (self->thread) CloseHandle(self->thread);
     CloseHandle(self->stop); CloseHandle(self->abort); CloseHandle(self->wake); CloseHandle(self->approvalEvent);
     _aligned_free(self->packetPool);
+    if (self->facade) free(self->group);
     SecureZeroMemory(self,sizeof(*self)); free(self);
+    if (root) shareReleaseReference(root);
 }
 
 static DWORD WINAPI shareWorker(void* parameter) {
     InputShare* self=parameter;
+    if (self->group) return shareGroupPeerWorker(self);
     WSADATA winsock;
     if (WSAStartup(MAKEWORD(2,2),&winsock)) { shareStatus(self,SHARE_FAILED,SHARE_NETWORK_ERROR); shareReleaseReference(self); return 0; }
     SOCKET listener=INVALID_SOCKET; ShareIdentity identity={0};
@@ -633,10 +688,11 @@ static DWORD WINAPI shareWorker(void* parameter) {
     identityClose(&identity); WSACleanup(); shareReleaseReference(self); return 0;
 }
 
-InputShare* InputShare_create(HWND owner, UINT notification) {
+static InputShare* shareCreatePeer(HWND owner, UINT notification, BOOL loadSettings) {
     InputShare* self=calloc(1,sizeof(*self)); if (!self) return NULL;
     self->references=1; self->owner=owner; self->notification=notification; self->screen=shareScreen(); self->edgeSwitching=TRUE;
     self->hotkeyModifiers=MOD_CONTROL|MOD_ALT|MOD_WIN;
+    self->sensitivity=100; self->incoming=INVALID_SOCKET; self->deviceIndex=-1;
     self->stop=CreateEventW(NULL,TRUE,FALSE,NULL); self->wake=CreateEventW(NULL,FALSE,FALSE,NULL);
     self->abort=CreateEventW(NULL,TRUE,FALSE,NULL);
     self->approvalEvent=CreateEventW(NULL,FALSE,FALSE,NULL);
@@ -651,7 +707,7 @@ InputShare* InputShare_create(HWND owner, UINT notification) {
     DWORD nameSize=INPUT_SHARE_NAME;
     GetComputerNameExW(ComputerNameDnsHostname,self->snapshot.localName,&nameSize);
     HKEY key; BOOL enabled=FALSE;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,0,KEY_QUERY_VALUE,&key) == ERROR_SUCCESS) {
+    if (loadSettings && RegOpenKeyExW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,0,KEY_QUERY_VALUE,&key) == ERROR_SUCCESS) {
         DWORD type=0,size=sizeof(DWORD), value=0;
         if (RegQueryValueExW(key,L"Enabled",NULL,&type,(BYTE*)&value,&size) == ERROR_SUCCESS && type == REG_DWORD && size == 4 && value == 1) enabled=TRUE;
         size=sizeof(DWORD); value=0;
@@ -671,8 +727,13 @@ InputShare* InputShare_create(HWND owner, UINT notification) {
         RegCloseKey(key);
     }
     self->snapshot.status=SHARE_OFF;
-    if (enabled) InputShare_enable(self,TRUE);
+    self->enabled=enabled;
     return self;
+}
+
+InputShare* InputShare_create(HWND owner, UINT notification) {
+    InputShare* root=shareCreatePeer(owner,notification,TRUE);
+    return root ? shareGroupCreate(root,root->enabled != 0) : NULL;
 }
 
 void InputShare_destroy(InputShare* self) {
@@ -684,17 +745,28 @@ void InputShare_destroy(InputShare* self) {
     }
     InterlockedExchange(&self->closing,1); InterlockedExchange(&self->enabled,0);
     self->owner=NULL; SetEvent(self->stop); SetEvent(self->abort); SetEvent(self->wake); SetEvent(self->approvalEvent);
+    if (self->facade) shareGroupDestroy(self);
     if (self->thread) WaitForSingleObject(self->thread,3000);
     shareReleaseReference(self);
 }
 
 void InputShare_snapshot(InputShare* self, InputShareSnapshot* snapshot) {
-    memset(snapshot,0,sizeof(*snapshot)); if (!self) return;
+    memset(snapshot,0,sizeof(*snapshot));
+    for (int i=0;i<4;i++) snapshot->order[i]=i;
+    snapshot->selectedComputer=1; snapshot->sensitivity=100; snapshot->connectedComputers=1; snapshot->autoReconnect=TRUE;
+    if (!self) return;
+    if (self->facade) { shareGroupSnapshot(self,snapshot); return; }
     AcquireSRWLockShared(&self->stateLock); *snapshot=self->snapshot; ReleaseSRWLockShared(&self->stateLock);
     snapshot->enabled=self->enabled != 0; snapshot->controlling=self->control == 1; snapshot->receiving=self->control == 2;
     snapshot->edgeSwitching=self->edgeSwitching != 0;
     snapshot->hotkeyModifiers=self->hotkeyModifiers; snapshot->hotkeyKey=self->hotkeyKey;
     snapshot->recordingHotkey=self->recordingHotkey;
+    snapshot->sensitivity=self->sensitivity >= 25 ? self->sensitivity : 100;
+    for (int i=0;i<4;i++) snapshot->order[i]=i;
+    snapshot->selectedComputer=1; snapshot->connectedComputers=self->connected ? 2 : 1;
+    snapshot->activeComputer=self->control == 1 ? 1 : 0;
+    lstrcpynW(snapshot->computers[0].name,snapshot->localName,INPUT_SHARE_NAME); snapshot->computers[0].connected=TRUE;
+    lstrcpynW(snapshot->computers[1].name,snapshot->peerName,INPUT_SHARE_NAME); snapshot->computers[1].connected=self->connected != 0;
 }
 
 void InputShare_enable(InputShare* self, BOOL enabled) {
@@ -712,6 +784,7 @@ void InputShare_enable(InputShare* self, BOOL enabled) {
         self->rawRegistered=FALSE;
     }
     InterlockedExchange(&self->enabled,enabled != FALSE);
+    if (self->facade) { shareGroupEnable(self,enabled); return; }
     if (enabled && !self->thread) {
         InterlockedIncrement(&self->references);
         self->thread=CreateThread(NULL,0,shareWorker,self,0,NULL);
@@ -722,6 +795,7 @@ void InputShare_enable(InputShare* self, BOOL enabled) {
 }
 
 BOOL InputShare_connect(InputShare* self, const WCHAR* computer) {
+    if (self && self->facade) return shareGroupConnect(self,computer);
     if (!self || !InputShare_validName(computer)) { if (self) shareStatus(self,SHARE_FAILED,SHARE_NAME_INVALID); return FALSE; }
     if (shareNameMatches(computer,self->snapshot.localName)) { shareStatus(self,SHARE_FAILED,SHARE_SELF); return FALSE; }
     if (self->connected || self->snapshot.pendingApproval) InputShare_disconnect(self);
@@ -735,9 +809,11 @@ BOOL InputShare_connect(InputShare* self, const WCHAR* computer) {
 
 void InputShare_disconnect(InputShare* self) {
     if (!self) return;
+    if (self->facade) { shareGroupDisconnect(self,FALSE); return; }
     InterlockedExchange(&self->command,0); InterlockedExchange(&self->disconnect,1); SetEvent(self->abort); SetEvent(self->wake);
 }
 void InputShare_return(InputShare* self) {
+    if (self && self->facade) { shareGroupReturn(self); return; }
     if (!self || (!self->connected && !self->requestControl && !self->control)) return;
     /* Let physical input return locally even if the network worker is waiting
      * for a stalled socket. The worker releases the peer's held input next. */
@@ -811,7 +887,14 @@ static void shareRawMouse(InputShare* self, HANDLE device, const RAWMOUSE* mouse
     } else self->rawAbsoluteKnown=FALSE;
     if (!dx && !dy) return;
     if (dx < -1048576 || dx > 1048576 || dy < -1048576 || dy > 1048576) { InputShare_return(self); return; }
-    queuePacket(self,sharePacket(SP_MOVE,dx,dy,0,0));
+    int sensitivity=self->sensitivity >= 25 && self->sensitivity <= 300 ? self->sensitivity : 100;
+    LONGLONG scaledX=(LONGLONG)dx*sensitivity+self->remainderX,scaledY=(LONGLONG)dy*sensitivity+self->remainderY;
+    dx=(LONG)(scaledX/100); dy=(LONG)(scaledY/100);
+    self->remainderX=(int)(scaledX%100); self->remainderY=(int)(scaledY%100);
+    if (!dx && !dy) return;
+    if (dx < -1048576 || dx > 1048576 || dy < -1048576 || dy > 1048576) { InputShare_return(self); return; }
+    if (self->facade) shareGroupMotion(self,dx,dy);
+    else queuePacket(self,sharePacket(SP_MOVE,dx,dy,0,0));
 }
 
 void InputShare_rawInput(InputShare* self, HRAWINPUT handle) {
@@ -822,11 +905,25 @@ void InputShare_rawInput(InputShare* self, HRAWINPUT handle) {
     shareRawMouse(self,input.header.hDevice,&input.data.mouse);
 }
 void InputShare_approve(InputShare* self, BOOL allow) {
-    if (!self || !self->snapshot.pendingApproval) return;
-    InterlockedExchange(&self->approval,allow ? 1 : -1); SetEvent(self->approvalEvent);
+    if (self && self->facade) { /* The facade forwards only the displayed request. */
+        shareGroupApprove(self,allow); return;
+    }
+    if (!self) return;
+    InputShareSnapshot snapshot; InputShare_snapshot(self,&snapshot);
+    InputShare_approveRequest(self,snapshot.pendingRequestId,allow);
+}
+
+BOOL InputShare_approveRequest(InputShare* self, DWORD request, BOOL allow) {
+    if (!self || !request) return FALSE;
+    if (self->facade) return shareGroupApproveRequest(self,request,allow);
+    AcquireSRWLockExclusive(&self->stateLock);
+    BOOL pending=self->snapshot.pendingApproval && self->snapshot.pendingRequestId == request;
+    if (pending) { InterlockedExchange(&self->approval,allow ? 1 : -1); SetEvent(self->approvalEvent); }
+    ReleaseSRWLockExclusive(&self->stateLock); return pending;
 }
 void InputShare_position(InputShare* self, BOOL left) {
     if (!self) return;
+    if (self->facade) { shareGroupPosition(self,left); return; }
     BOOL reconnect=self->connected != 0;
     WCHAR peer[INPUT_SHARE_NAME];
     AcquireSRWLockShared(&self->stateLock); lstrcpynW(peer,self->snapshot.peerName,INPUT_SHARE_NAME); ReleaseSRWLockShared(&self->stateLock);
@@ -837,6 +934,7 @@ void InputShare_position(InputShare* self, BOOL left) {
 }
 void InputShare_forget(InputShare* self) {
     if (!self) return;
+    if (self->facade) { shareGroupForget(self); return; }
     InputShare_disconnect(self);
     WCHAR path[512]; swprintf(path,512,L"%ls\\Trusted",SHARE_SETTINGS_KEY);
     AcquireSRWLockExclusive(&self->trustLock);
@@ -849,6 +947,7 @@ void InputShare_reset(InputShare* self) {
     InterlockedExchange(&self->edgeSwitching,TRUE);
     self->hotkeyModifiers=MOD_CONTROL|MOD_ALT|MOD_WIN; self->hotkeyKey=0;
     self->recordingHotkey=self->hotkeyLatched=FALSE;
+    if (self->facade) shareGroupReset(self);
     AcquireSRWLockExclusive(&self->stateLock); self->snapshot.peerName[0]=0; self->snapshot.peerOnLeft=FALSE; ReleaseSRWLockExclusive(&self->stateLock);
     RegDeleteTreeW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY);
 }
@@ -903,12 +1002,14 @@ BOOL InputShare_keyboard(InputShare* self, WPARAM message, const KBDLLHOOKSTRUCT
     if (down && key->vkCode == VK_F12 && ctrl && alt && self->connected) {
         InputShare_return(self); return TRUE;
     }
+    if (self->facade) return shareGroupKeyboard(self,message,key);
     if (self->control == 2 && down) { InputShare_return(self); return FALSE; }
     if (self->control != 1 || self->queueFailed) return FALSE;
     return queuePacket(self,sharePacket(SP_KEY,(LONG)key->vkCode,(LONG)key->scanCode,(up ? 1 : 0) | (key->flags & LLKHF_EXTENDED ? 2 : 0),0));
 }
 
 BOOL InputShare_mouse(InputShare* self, WPARAM message, const MSLLHOOKSTRUCT* mouse) {
+    if (self && self->facade) return shareGroupMouse(self,message,mouse);
     if (!self || !self->enabled || !self->connected || !mouse || mouse->dwExtraInfo == SHARE_INPUT_MARK || (mouse->flags & LLMHF_INJECTED)) return FALSE;
     if (self->control == 2) { InputShare_return(self); return FALSE; }
     if (self->control != 1) {
@@ -935,3 +1036,5 @@ BOOL InputShare_mouse(InputShare* self, WPARAM message, const MSLLHOOKSTRUCT* mo
     }
     return button >= 0 && queuePacket(self,sharePacket(SP_BUTTON,button,up,0,0));
 }
+
+#include "InputShareGroup.inc"

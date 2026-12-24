@@ -1,4 +1,24 @@
 /* Private App implementation; included only by App.c in dependency order. */
+static void updateShareTrayTooltip(App* self,BOOL force) {
+    static HWND owner;
+    static WCHAR previous[128];
+    if (!self || !self->trayIconAdded) return;
+    InputShareSnapshot share; InputShare_snapshot(self->inputShare,&share);
+    WCHAR tip[128]; BOOL ko=effectiveLanguage(self) == LANGUAGE_KOREAN;
+    if (!share.enabled) lstrcpyW(tip,L"System Transparency");
+    else {
+        const WCHAR* current=share.receiving ? (ko ? L"입력 받는 중" : L"Receiving input") :
+            !share.edgeSwitching ? (ko ? L"경계 넘김 꺼짐" : L"Screen edges off") :
+            share.controlling && share.activeComputer > 0 && share.activeComputer < 4 ? share.computers[share.activeComputer].name :
+            (ko ? L"이 PC" : L"This PC");
+        swprintf(tip,128,ko ? L"System Transparency\nPC 공유 %d/4 · %.60ls" : L"System Transparency\nPC sharing %d/4 · %.60ls",share.connectedComputers,current);
+    }
+    if (!force && owner == self->trayWindow && !wcscmp(previous,tip)) return;
+    NOTIFYICONDATAW data={0}; data.cbSize=sizeof(data); data.hWnd=self->trayWindow; data.uID=TRAY_ID; data.uFlags=NIF_TIP;
+    lstrcpynW(data.szTip,tip,128);
+    if (Shell_NotifyIconW(NIM_MODIFY,&data)) { owner=self->trayWindow; lstrcpynW(previous,tip,128); }
+}
+
 static void makeTrayIconData(App* self, NOTIFYICONDATAA* data) {
     ZeroMemory(data, sizeof(*data));
 
@@ -25,6 +45,7 @@ static boolean addTrayIcon(App* self) {
         data.uVersion = NOTIFYICON_VERSION_4;
         self->trayIconV4 = Shell_NotifyIconA(NIM_SETVERSION, &data) != FALSE;
         self->trayIconAdded = true;
+        updateShareTrayTooltip(self,TRUE);
         KillTimer(self->trayWindow, TRAY_RETRY_TIMER_ID);
         return true;
     }

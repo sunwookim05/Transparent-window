@@ -2,7 +2,7 @@
 static BOOL dashToggleId(int id) {
     return (id >= DASH_SHELL_ENABLE && id < DASH_SHELL_ENABLE+SHELL_AREA_COUNT) ||
         id == DASH_EXPLORER || id == DASH_POPUPS || id == DASH_STARTUP ||
-        id == DASH_SHARE_ENABLE || id == DASH_SHARE_EDGES;
+        id == DASH_SHARE_ENABLE || id == DASH_SHARE_EDGES || id == DASH_SHARE_RECONNECT;
 }
 static void dashWrite(HDC dc,const WCHAR* text,RECT rect,HFONT font,COLORREF color,UINT flags) {
     HGDIOBJ old=SelectObject(dc,font); SetTextColor(dc,color); SetBkMode(dc,TRANSPARENT);
@@ -44,6 +44,48 @@ static void dashPaintCombo(HWND window,HDC dc) {
 }
 static LRESULT CALLBACK dashWidgetProc(HWND window,UINT message,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR kind) {
     (void)id;
+    int control=GetDlgCtrlID(window);
+    if ((control == DASH_SHARE_ALLOW || control == DASH_SHARE_DENY) &&
+            (message == WM_LBUTTONDOWN || (message == WM_KEYDOWN && (w == VK_SPACE || w == VK_RETURN)))) dashboard.clickedRequestId=dashboard.pendingRequestId;
+    if (control >= DASH_SHARE_DEVICE_BASE && control < DASH_SHARE_DEVICE_BASE+4) {
+        if (message == WM_LBUTTONDOWN) {
+            dashboard.dragFrom=control-DASH_SHARE_DEVICE_BASE; dashboard.dragOver=dashboard.dragFrom;
+            dashboard.draggingDevice=FALSE; dashboard.dragOrigin=(POINT){(short)LOWORD(l),(short)HIWORD(l)}; ClientToScreen(window,&dashboard.dragOrigin); SetFocus(window);
+            SetCapture(window); SendMessageW(window,BM_SETSTATE,TRUE,0); return 0;
+        }
+        if (message == WM_MOUSEMOVE && dashboard.dragFrom >= 0 && GetCapture() == window) {
+            POINT point={(short)LOWORD(l),(short)HIWORD(l)}; ClientToScreen(window,&point);
+            if (abs(point.x-dashboard.dragOrigin.x) > GetSystemMetrics(SM_CXDRAG) || abs(point.y-dashboard.dragOrigin.y) > GetSystemMetrics(SM_CYDRAG)) dashboard.draggingDevice=TRUE;
+            dashboard.dragOver=-1;
+            for (int i=0;i<4;i++) { RECT rect; GetWindowRect(dashControl(DASH_SHARE_DEVICE_BASE+i),&rect); if (PtInRect(&rect,point)) dashboard.dragOver=i; InvalidateRect(dashControl(DASH_SHARE_DEVICE_BASE+i),NULL,FALSE); }
+            if (dashboard.draggingDevice) SetCursor(LoadCursor(NULL,IDC_SIZEALL));
+            return 0;
+        }
+        if (message == WM_LBUTTONUP && dashboard.dragFrom >= 0 && GetCapture() == window) {
+            int from=dashboard.dragFrom,to=-1; BOOL dragged=dashboard.draggingDevice;
+            POINT point={(short)LOWORD(l),(short)HIWORD(l)}; ClientToScreen(window,&point);
+            for (int i=0;i<4;i++) { RECT rect; GetWindowRect(dashControl(DASH_SHARE_DEVICE_BASE+i),&rect); if (PtInRect(&rect,point)) to=i; }
+            dashboard.dragFrom=dashboard.dragOver=-1; dashboard.draggingDevice=FALSE; SendMessageW(window,BM_SETSTATE,FALSE,0); ReleaseCapture();
+            if (dragged && to >= 0 && to != from) InputShare_swapPositions(appContext->inputShare,from,to);
+            else if (!dragged) {
+                InputShareSnapshot share; InputShare_snapshot(appContext->inputShare,&share);
+                if (share.order[from] > 0) { InputShare_selectComputer(appContext->inputShare,share.order[from]); dashboard.nameDirty=FALSE; }
+            }
+            refreshDashboard(); return 0;
+        }
+        if (message == WM_CAPTURECHANGED && dashboard.dragFrom == control-DASH_SHARE_DEVICE_BASE) {
+            dashboard.dragFrom=dashboard.dragOver=-1; dashboard.draggingDevice=FALSE; SendMessageW(window,BM_SETSTATE,FALSE,0);
+            InvalidateRect(dashboard.content,NULL,FALSE);
+        }
+        if (message == WM_KEYDOWN && (GetKeyState(VK_CONTROL)&0x8000)) {
+            InputShareSnapshot share; InputShare_snapshot(appContext->inputShare,&share);
+            int from=control-DASH_SHARE_DEVICE_BASE,columns=share.layout == SHARE_LAYOUT_GRID ? 2 : 4;
+            int x=from%columns,y=from/columns;
+            if (w == VK_LEFT) x--; else if (w == VK_RIGHT) x++; else if (w == VK_UP) y--; else if (w == VK_DOWN) y++; else return DefSubclassProc(window,message,w,l);
+            if (x >= 0 && x < columns && y >= 0 && y < 4/columns) { int to=y*columns+x; InputShare_swapPositions(appContext->inputShare,from,to); refreshDashboard(); SetFocus(dashControl(DASH_SHARE_DEVICE_BASE+to)); }
+            return 0;
+        }
+    }
     if ((kind == 1 || kind == 2) && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
         PAINTSTRUCT paint; HDC dc=message == WM_PRINTCLIENT ? (HDC)w : BeginPaint(window,&paint);
         if (kind == 1) dashPaintToggle(window,dc); else dashPaintCombo(window,dc);

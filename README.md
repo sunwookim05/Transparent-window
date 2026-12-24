@@ -2,7 +2,7 @@
 
 [English](https://github.com/sunwookim05/Transparent-window/blob/main/README.md) | [Korean](https://github.com/sunwookim05/Transparent-window/blob/main/translations/ko.md)
 
-System Transparency is a lightweight Windows tray utility for adjustable transparency and sharing a keyboard and mouse between two PCs on the same local network.
+System Transparency is a lightweight Windows tray utility for adjustable transparency and sharing a keyboard and mouse across up to four PCs on the same local network.
 
 It is written in C with the Win32 API. The app is distributed as a single executable: on first run it can install itself into the user profile, register the required certificate, create a highest-privilege startup task, and keep itself updated from GitHub Releases.
 
@@ -17,10 +17,12 @@ It is written in C with the Win32 API. The app is distributed as a single execut
 ## Features
 
 - Left-click the tray icon for a minimal custom-frame window with **Transparency**, **PC sharing**, and **Settings** tabs. Its colors match the right-click menu, and the window itself follows Explorer's selected transparency.
-- Keyboard and mouse sharing between two PCs on the same local IPv4 network:
+- Keyboard and mouse sharing across **up to four PCs total** on the same local IPv4 network:
   - enter the other computer's name; no secret key to type or copy
   - approve the first request on the other PC; subsequent connections remember the approved identity
-  - cross the selected left/right screen edge to control the other PC, and cross back to return
+  - save a **four-in-a-row or 2×2 layout on each PC**, then drag the four tiles to match your setup
+  - cross a screen edge to control the adjacent connected PC, including vertical movement in 2×2
+  - adjust outgoing mouse sensitivity from **25–300%**, enable automatic reconnection, and see each connection's status
   - toggle screen-edge switching with `Ctrl + Alt + Win` or its dashboard checkbox; turning it off returns control locally while keeping the connection
   - record a different screen-edge shortcut from either the dashboard or the right-click Hotkeys menu
   - emergency return with `Ctrl + Alt + F12` or the dashboard's **Return to this PC** button
@@ -108,27 +110,29 @@ The settings window itself uses the same opacity as Explorer. Moving the slider 
 
 ![Minimal settings with independent values](docs/images/1.2.3/dashboard-values-en.png)
 ![General settings and shortcuts](docs/images/1.2.3/settings-en.png)
-![PC sharing settings](docs/images/1.2.3/pc-sharing-en.png)
+![Four-in-a-row PC layout](docs/images/1.3.0/pc-row-en.png)
+![2×2 PC layout](docs/images/1.3.0/pc-grid-en.png)
 
-1. Run version **1.2.2 or later on both Windows PCs** for the mouse-motion fixes, and use a private network profile on the same local network.
+1. Update **every sharing PC to 1.3.0 or later**. The new four-PC protocol is incompatible with 1.2.x. Use a private network profile on the same local network.
 2. Left-click each tray icon, open **PC sharing**, and enable sharing.
-3. Enter the other PC's **computer name**, shown as **This PC** in its dashboard, then click **Connect**.
-4. On the other PC, review the requesting name/address and click **Allow sharing** once. There is no secret key to enter.
-5. Move across the selected screen edge to control the other PC. Cross back or press **Ctrl + Alt + F12** to return. Changing the left/right position reconnects and updates the opposite position on the other PC.
-6. Press **Ctrl + Alt + Win** to enable or disable screen-edge switching on this PC, or use **Screen edges** in the dashboard. Disabling returns any active control and keeps the connection open. The choice is saved per PC; both PCs must allow screen edges for takeover.
-
-Version 1.2.2 sends Raw Input device deltas instead of subtracting cursor positions and accumulates received motion in order. Repeated legacy cursor coordinates produce no movement. Update **both PCs** to apply the sending and receiving fixes together.
+3. Select a remote tile, enter the other PC's **computer name**, and click **Connect**. Repeat for up to three remote PCs. Review the requesting name/address and click **Allow sharing** on each receiving PC once; there is no secret key to enter.
+4. Choose **Four in a row** or **2×2** and drag the tiles, including this PC, into position. A focused tile also supports **Ctrl + arrow keys**. Layout and positions are saved separately on each PC. Configure the peers you want to control from each source PC; layouts are not automatically copied to other machines.
+5. Cross an edge toward the next connected tile to control it. In 2×2, top/bottom edges work too. Cross back or press **Ctrl + Alt + F12** to return. Only one source can control a receiving PC at a time.
+6. Set **Mouse sensitivity** between **25% and 300%** on the sending PC. Raw Input movement retains fractional counts at low sensitivity, and received movement accumulates in order.
+7. **Automatically reconnect** retries the original outgoing connections with a bounded delay. Each connection retries independently. **Disconnect** pauses outgoing retries for the selected PC until you click Connect, re-enable sharing, or restart. Turning automatic reconnection off keeps established connections open.
+8. Use the tiles for per-PC status and retry countdowns. The tray tooltip shows connected computers out of four and the active PC.
+9. Press **Ctrl + Alt + Win** to toggle screen-edge switching, or use **Screen edges**. Disabling returns control locally and keeps connections open. The choice is saved per PC; both sides must allow screen edges for takeover.
 
 To change the shortcut, click **Record screen-edge shortcut** in PC sharing, or open **right-click → Setting → Hotkeys** and click the same recording row. Press the desired combination, then release all keys to save. Use at least two modifiers alone, or modifiers plus a regular key, such as `Ctrl + Shift + K`. Escape or clicking again cancels. The menu stays open while recording, and both interfaces display the same saved combination. The right-click Setting menu also has a **Screen-edge switching** toggle and **PC sharing settings** shortcut.
 
 ![Right-click shortcut controls](docs/images/1.2.3/shortcut-menu-en.png)
 ![Recording a screen-edge shortcut inside the menu](docs/images/1.2.3/shortcut-recording-en.png)
 
-Use **Disconnect** to end the current connection or **Forget saved PCs** to require approval again on this PC. The first version shares keyboard/mouse input for the signed-in desktop between two PCs. Clipboard/file transfer, the lock screen/UAC secure desktop, and IPv6-only networks are outside this version's scope.
+**Remove** clears the selected PC tile; **Forget approvals** clears saved peer approvals on this PC and ends its connections. Sharing covers keyboard/mouse input on the signed-in desktop, with this PC plus three configured peers. Clipboard/file transfer, the lock screen/UAC secure desktop, and IPv6-only networks are outside this version's scope.
 
 The app creates its device identity automatically with Windows cryptography and remembers approved peer certificates. When sharing is enabled it adds a TCP 49433 firewall rule restricted to the application, **private networks**, and **LocalSubnet**. Disabling sharing closes its listener and removes that rule. No network listener or identity is created while sharing has never been enabled.
 
-Validation includes real Windows TLS loopback connections, a complete input-sharing session with recorded input injection, Raw Input/no-drift regressions, and the production controls on a private desktop. UI tests cover shared Explorer/settings-window opacity, percentages, disabled rows, saved values, frameless dragging and recording. Physical mouse behavior still needs confirmation on the user's two PCs; see [1.2.3 notes](docs/releases/1.2.3.md).
+Validation includes four production sharing managers on one PC with real Windows TLS connections and recorded input injection: three simultaneous peers, row/grid handovers, held-key cleanup, competing controllers, per-link reconnects and capacity limits. Private-desktop UI tests cover layout dragging, sensitivity, approvals, shortcut recording, and shared Explorer/settings-window opacity. The layout screenshots show saved offline example names, not physical connections. Four physical PCs still need confirmation; see [1.3.0 notes](docs/releases/1.3.0.md).
 
 ## Screenshots
 

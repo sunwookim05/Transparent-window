@@ -14,6 +14,7 @@ static WCHAR previewShareRoot[256];
 #define WM_PREVIEW_SHORTCUTS (WM_APP+112)
 #define WM_PREVIEW_RECORD (WM_APP+113)
 #define WM_PREVIEW_EXAMPLE (WM_APP+114)
+#define WM_PREVIEW_LAYOUT (WM_APP+115)
 static App previewApp;
 static HWND previewBackdrop;
 static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l) {
@@ -30,6 +31,14 @@ static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l)
 static void previewSave(Settings* settings) { (void)settings; }
 static void previewWindows(App* app) { (void)app; }
 static LRESULT CALLBACK previewProc(HWND window,UINT message,WPARAM w,LPARAM l) {
+    if (message == WM_PREVIEW_LAYOUT) {
+        InputShare_setComputer(previewApp.inputShare,1,L"DESKTOP-STUDIO");
+        InputShare_setComputer(previewApp.inputShare,2,L"LAPTOP-WORK");
+        InputShare_setComputer(previewApp.inputShare,3,L"DESKTOP-HOME");
+        InputShare_setLayout(previewApp.inputShare,w ? SHARE_LAYOUT_GRID : SHARE_LAYOUT_ROW);
+        InputShare_setSensitivity(previewApp.inputShare,125);
+        refreshDashboard(); return 0;
+    }
     if (message == WM_PREVIEW_EXAMPLE) {
         if (w) {
             const BYTE alphas[]={0,80,150,200,255,128};
@@ -64,6 +73,7 @@ int main(int argc,char** argv) {
         if (!strcmp(argv[1],"--shortcuts")) PostMessageW(owner,WM_PREVIEW_SHORTCUTS,0,0);
         if (!strcmp(argv[1],"--record-shortcut")) SendMessageW(owner,WM_PREVIEW_RECORD,0,0);
         if (!strcmp(argv[1],"--example") && argc > 2) SendMessageW(owner,WM_PREVIEW_EXAMPLE,atoi(argv[2]),0);
+        if (!strcmp(argv[1],"--layout") && argc > 2) SendMessageW(owner,WM_PREVIEW_LAYOUT,!strcmp(argv[2],"grid"),0);
         return 0;
     }
     swprintf(previewShareRoot,256,L"Software\\SystemTransparency.Preview\\InputShare-%lu",GetCurrentProcessId());

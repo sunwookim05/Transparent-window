@@ -33,6 +33,46 @@ static DWORD WINAPI testUi(void* parameter) {
     app.inputShare=InputShare_create(app.trayWindow,WM_SHARE_CHANGED); assert(app.inputShare && !app.inputShare->enabled);
     showDashboard(&app,1);
     assert(dashboard.window && IsWindowVisible(dashControl(DASH_SHARE_KEY)));
+    assert(InputShare_setComputer(app.inputShare,1,L"PC-A") && InputShare_setComputer(app.inputShare,2,L"PC-B") && InputShare_setComputer(app.inputShare,3,L"PC-C")); pump();
+    SendMessageW(dashControl(DASH_SHARE_DEVICE_BASE+2),BM_CLICK,0,0);
+    InputShareSnapshot groupState; InputShare_snapshot(app.inputShare,&groupState); assert(groupState.selectedComputer == 2);
+    WCHAR computerName[INPUT_SHARE_NAME]; GetWindowTextW(dashControl(DASH_SHARE_NAME),computerName,INPUT_SHARE_NAME); assert(!wcscmp(computerName,L"PC-B"));
+    SendMessageW(dashControl(DASH_SHARE_SIDE),CB_SETCURSEL,SHARE_LAYOUT_GRID,0);
+    SendMessageW(dashboard.window,WM_COMMAND,MAKEWPARAM(DASH_SHARE_SIDE,CBN_SELCHANGE),(LPARAM)dashControl(DASH_SHARE_SIDE));
+    InputShare_snapshot(app.inputShare,&groupState); assert(groupState.layout == SHARE_LAYOUT_GRID);
+    RECT firstCell,lastCell; GetWindowRect(dashControl(DASH_SHARE_DEVICE_BASE),&firstCell); GetWindowRect(dashControl(DASH_SHARE_DEVICE_BASE+2),&lastCell);
+    assert(lastCell.top > firstCell.top);
+    // Both layouts keep the final action visible at the default window size.
+    RECT viewport,finalAction; GetClientRect(dashboard.content,&viewport);
+    GetWindowRect(dashControl(DASH_SHARE_FORGET),&finalAction); MapWindowPoints(NULL,dashboard.content,(POINT*)&finalAction,2);
+    assert(!dashboard.scroll && finalAction.top >= 0 && finalAction.bottom <= viewport.bottom);
+    HWND drag= dashControl(DASH_SHARE_DEVICE_BASE+1); RECT target; GetWindowRect(dashControl(DASH_SHARE_DEVICE_BASE+3),&target);
+    POINT drop={(target.left+target.right)/2,(target.top+target.bottom)/2}; ScreenToClient(drag,&drop);
+    SendMessageW(drag,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(8,8));
+    SendMessageW(drag,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(drop.x,drop.y));
+    SendMessageW(drag,WM_LBUTTONUP,0,MAKELPARAM(drop.x,drop.y));
+    InputShare_snapshot(app.inputShare,&groupState); assert(groupState.order[1] == 3 && groupState.order[3] == 1 && !GetCapture());
+    SendMessageW(dashControl(DASH_SHARE_SENSITIVITY),TBM_SETPOS,TRUE,175);
+    SendMessageW(dashboard.window,WM_HSCROLL,TB_THUMBPOSITION,(LPARAM)dashControl(DASH_SHARE_SENSITIVITY));
+    InputShare_snapshot(app.inputShare,&groupState); assert(groupState.sensitivity == 175);
+    SendMessageW(dashControl(DASH_SHARE_RECONNECT),BM_CLICK,0,0); InputShare_snapshot(app.inputShare,&groupState); assert(!groupState.autoReconnect);
+    SendMessageW(dashControl(DASH_SHARE_REMOVE),BM_CLICK,0,0); InputShare_snapshot(app.inputShare,&groupState);
+    assert(!*groupState.computers[2].name && !wcscmp(groupState.computers[1].name,L"PC-A") && !wcscmp(groupState.computers[3].name,L"PC-C"));
+    // Requests are approved by the displayed ID, not worker-array order.
+    InputShare* requestA=app.inputShare->group->links[2]; InputShare* requestB=app.inputShare->group->links[0];
+    requestA->working=requestB->working=TRUE; requestA->deviceIndex=1; requestB->deviceIndex=2;
+    requestA->snapshot.pendingApproval=requestB->snapshot.pendingApproval=TRUE;
+    requestA->snapshot.pendingRequestId=107; requestB->snapshot.pendingRequestId=205;
+    lstrcpyW(requestA->snapshot.pendingName,L"PC-A"); lstrcpyW(requestB->snapshot.pendingName,L"PC-NEW");
+    refreshDashboard(); assert(dashboard.pendingRequestId == 107);
+    dashboard.clickedRequestId=107; requestA->snapshot.pendingRequestId=108;
+    SendMessageW(dashControl(DASH_SHARE_ALLOW),BM_CLICK,0,0); assert(!requestA->approval && !requestB->approval);
+    SendMessageW(dashControl(DASH_SHARE_ALLOW),BM_CLICK,0,0); assert(requestA->approval == 1 && !requestB->approval);
+    requestA->snapshot.pendingApproval=FALSE; refreshDashboard();
+    SendMessageW(dashControl(DASH_SHARE_DENY),BM_CLICK,0,0); assert(requestB->approval == -1);
+    assert(!InputShare_approveRequest(app.inputShare,99999,TRUE));
+    requestA->snapshot.pendingApproval=requestB->snapshot.pendingApproval=FALSE; requestA->working=requestB->working=FALSE;
+    refreshDashboard();
     SendMessageW(dashControl(DASH_SHARE_KEY),BM_CLICK,0,0); assert(InputShare_isRecordingHotkey(app.inputShare));
     press(VK_LCONTROL,TRUE); press(VK_LSHIFT,TRUE); press('K',TRUE); press('K',FALSE);
     press(VK_LSHIFT,FALSE); press(VK_LCONTROL,FALSE); pump();
@@ -78,6 +118,6 @@ int main(void) {
     DWORD code=1; GetExitCodeThread(thread,&code); CloseHandle(thread); CloseDesktop(desktop);
     RegDeleteTreeW(HKEY_CURRENT_USER,shareUiRoot);
     if (code) return 1;
-    puts("Sharing UI: dashboard and inline right-click recorder, modifier-only/custom keyboard combinations, hook routing while menu is open, shared labels, Escape and navigation/dismissal cancellation passed on a private desktop.");
+    puts("Sharing UI: four device tiles, row/grid selection, drag reordering, per-PC editing/removal, sensitivity, automatic reconnection, approval request binding, dashboard/right-click shortcut recording and cancellation passed on a private desktop.");
     return 0;
 }

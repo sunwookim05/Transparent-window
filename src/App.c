@@ -193,6 +193,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         if (share.pendingApproval) showDashboard(self,1);
         else refreshDashboard();
         repaintTrayMenu();
+        updateShareTrayTooltip(self,FALSE);
         return 0;
     }
     if (msg == WM_TRAY && isTrayDashboard(self,l)) {
