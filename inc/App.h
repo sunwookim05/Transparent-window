@@ -12,6 +12,7 @@ typedef struct APP {
     Transparency transparency;
     Tracker tracker;
     InputShare* inputShare;
+    struct GameProtection* gameProtection;
 
     volatile boolean ctrlDown;
     volatile boolean altDown;

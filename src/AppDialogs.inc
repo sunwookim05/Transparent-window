@@ -63,6 +63,8 @@ static LRESULT CALLBACK confirmWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM 
 }
 
 static boolean askConfirm(HWND owner, BYTE alpha) {
+    MSG pendingQuit;
+    if (PeekMessage(&pendingQuit,NULL,WM_QUIT,WM_QUIT,PM_NOREMOVE)) return false;
     WNDCLASSA wc = {0};
     HWND window;
     MSG msg;

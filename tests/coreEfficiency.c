@@ -40,6 +40,9 @@ static void referenceShape(HDC dc, RECT rect, COLORREF fill, COLORREF border, in
 #undef CreatePen
 
 static unsigned saves, updates;
+static void CALLBACK quitDuringDialog(HWND window,UINT message,UINT_PTR timer,DWORD time) {
+    (void)window; (void)message; (void)time; KillTimer(NULL,timer); PostQuitMessage(42);
+}
 static void countSave(Settings* settings) { (void)settings; saves++; }
 static void countUpdate(App* app) { (void)app; updates++; }
 
@@ -72,8 +75,8 @@ static void checkRendering(void) {
     DeleteObject(aBitmap); DeleteObject(bBitmap); DeleteDC(a); DeleteDC(b);
 }
 
-int main(void) {
-    _set_error_mode(_OUT_TO_STDERR);
+static DWORD WINAPI checkCore(void* desktop) {
+    assert(SetThreadDesktop((HDESK)desktop));
     App app = new_App(); appContext = &app;
     app.settings.save = countSave; app.applyExplorerAutoAll = countUpdate;
     saveMenuAlpha(150); // GLASS 150 -> CUSTOM 150 must still be saved.
@@ -126,8 +129,21 @@ int main(void) {
     MSG message;
     assert(PeekMessage(&message, NULL, WM_QUIT, WM_QUIT, PM_REMOVE) && message.wParam == 42);
     assert(IsWindowEnabled(window) && !FindWindowA("ConfirmWindow", NULL));
+    assert(SetTimer(NULL,0,20,quitDuringDialog));
+    assert(!askConfirm(window,255));
+    assert(PeekMessage(&message,NULL,WM_QUIT,WM_QUIT,PM_REMOVE) && message.wParam == 42);
+    assert(IsWindowEnabled(window) && !FindWindowA("ConfirmWindow",NULL));
     DestroyWindow(window); appContext = NULL;
     puts("Core checks passed: 60,000 inactive mouse events made 0 key/target queries; 10,000 duplicate alpha inputs made 0 extra saves.");
     puts("Rendering is pixel-identical with 0 per-shape brush/pen allocations; alpha lookup, timers and WM_QUIT preservation passed.");
     return 0;
+}
+int main(void) {
+    _set_error_mode(_OUT_TO_STDERR);
+    WCHAR name[96]; swprintf(name,96,L"SystemTransparency.Core.Tests.%lu",GetCurrentProcessId());
+    HDESK desktop=CreateDesktopW(name,NULL,NULL,0,GENERIC_ALL,NULL); assert(desktop);
+    HANDLE thread=CreateThread(NULL,0,checkCore,desktop,0,NULL); assert(thread);
+    assert(WaitForSingleObject(thread,20000) == WAIT_OBJECT_0);
+    DWORD result=1; GetExitCodeThread(thread,&result); assert(!result);
+    CloseHandle(thread); CloseDesktop(desktop); return 0;
 }

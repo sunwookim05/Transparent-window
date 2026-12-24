@@ -14,6 +14,7 @@
 #define DASH_LANGUAGE 3015
 #define DASH_RESET 3016
 #define DASH_UPDATE 3017
+#define DASH_GAME_PROTECTION 3018
 #define DASH_KEY_BASE 3020
 #define DASH_SHELL_ENABLE 3040
 #define DASH_SHELL_SLIDER 3060
@@ -93,11 +94,12 @@ static void dashLayout(void) {
         dashPlace(DASH_SHELL_SLIDER+i,224,y+2,width-300,28,home);
         dashPlace(DASH_VALUE_BASE+i,width-66,y+2,66,28,home);
     }
-    dashPlace(DASH_EXPLORER,0,26,width,38,general);
-    dashPlace(DASH_POPUPS,0,72,width,38,general);
-    dashPlace(DASH_STARTUP,0,118,width,38,general);
-    dashPlace(DASH_LANGUAGE,width-204,188,204,220,general);
-    for (int i=0;i<3;i++) dashPlace(DASH_KEY_BASE+i,0,282+i*56,width,48,general);
+    dashPlace(DASH_EXPLORER,0,26,width,32,general);
+    dashPlace(DASH_POPUPS,0,64,width,32,general);
+    dashPlace(DASH_STARTUP,0,102,width,32,general);
+    dashPlace(DASH_GAME_PROTECTION,0,140,width,32,general);
+    dashPlace(DASH_LANGUAGE,width-204,200,204,220,general);
+    for (int i=0;i<3;i++) dashPlace(DASH_KEY_BASE+i,0,294+i*56,width,48,general);
     dashPlace(DASH_RESET,0,482,140,34,general);
     dashPlace(DASH_UPDATE,width-156,482,156,34,general);
     InputShareSnapshot share; InputShare_snapshot(appContext->inputShare,&share);
@@ -185,10 +187,10 @@ static void dashPaintContent(HDC dc) {
         for (int i=0;i<SHELL_AREA_COUNT-1;i++) dashLine(dc,202+i*60,width);
     } else if (dashboard.page == 2) {
         dashWrite(dc,dashText(L"자동 적용",L"Automatic settings"),dashRect(0,0,width,20),dashboard.smallFont,DASH_DIM,DT_SINGLELINE);
-        dashLine(dc,172,width);
-        dashWrite(dc,dashText(L"언어",L"Language"),dashRect(0,188,width-220,32),dashboard.bodyFont,DASH_INK,DT_VCENTER|DT_SINGLELINE);
-        dashLine(dc,238,width);
-        dashWrite(dc,dashText(L"단축키 · 눌러서 녹화",L"Shortcuts · click to record"),dashRect(0,252,width,20),dashboard.smallFont,DASH_DIM,DT_SINGLELINE);
+        dashLine(dc,184,width);
+        dashWrite(dc,dashText(L"언어",L"Language"),dashRect(0,200,width-220,32),dashboard.bodyFont,DASH_INK,DT_VCENTER|DT_SINGLELINE);
+        dashLine(dc,250,width);
+        dashWrite(dc,dashText(L"단축키 · 눌러서 녹화",L"Shortcuts · click to record"),dashRect(0,264,width,20),dashboard.smallFont,DASH_DIM,DT_SINGLELINE);
     } else {
         InputShareSnapshot share; InputShare_snapshot(appContext->inputShare,&share);
         WCHAR status[512]; swprintf(status,512,L"%d/4  ·  %ls",max(1,share.connectedComputers),dashShareStatus(&share));
@@ -229,6 +231,7 @@ static void refreshDashboard(void) {
     SendMessageW(dashControl(DASH_EXPLORER),BM_SETCHECK,app->settings.explorerAuto ? BST_CHECKED : BST_UNCHECKED,0);
     SendMessageW(dashControl(DASH_POPUPS),BM_SETCHECK,app->settings.popupTransparency ? BST_CHECKED : BST_UNCHECKED,0);
     SendMessageW(dashControl(DASH_STARTUP),BM_SETCHECK,app->settings.startupEnabled ? BST_CHECKED : BST_UNCHECKED,0);
+    SendMessageW(dashControl(DASH_GAME_PROTECTION),BM_SETCHECK,app->settings.protectGames ? BST_CHECKED : BST_UNCHECKED,0);
     SendMessageW(dashControl(DASH_LANGUAGE),CB_SETCURSEL,app->settings.language,0);
     for (int i=0;i<3;i++) {
         DWORD modifiers=i == 0 ? app->settings.applyModifiers : i == 1 ? app->settings.restoreModifiers : app->settings.adjustModifiers;
@@ -300,6 +303,7 @@ static void dashBuildControls(void) {
     dashAdd(L"BUTTON",tr(STR_EXPLORER_AUTO),BS_AUTOCHECKBOX,DASH_EXPLORER);
     dashAdd(L"BUTTON",tr(STR_POPUP_TRANSPARENCY),BS_AUTOCHECKBOX,DASH_POPUPS);
     dashAdd(L"BUTTON",tr(STR_RUN_AT_STARTUP),BS_AUTOCHECKBOX,DASH_STARTUP);
+    dashAdd(L"BUTTON",tr(STR_GAME_PROTECTION),BS_AUTOCHECKBOX,DASH_GAME_PROTECTION);
     dashAdd(L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS,DASH_LANGUAGE);
     StringId languages[]={STR_LANGUAGE_SYSTEM,STR_LANGUAGE_ENGLISH,STR_LANGUAGE_KOREAN};
     for (int i=0;i<3;i++) SendMessageW(dashControl(DASH_LANGUAGE),CB_ADDSTRING,0,(LPARAM)tr(languages[i]));
@@ -490,6 +494,7 @@ static LRESULT CALLBACK dashboardProc(HWND window,UINT message,WPARAM w,LPARAM l
             if (id == DASH_EXPLORER) { app->settings.explorerAuto=!app->settings.explorerAuto; app->applyExplorerAutoAll(app); }
             if (id == DASH_POPUPS) { app->settings.popupTransparency=!app->settings.popupTransparency; app->applyExplorerAutoAll(app); }
             if (id == DASH_STARTUP) { app->settings.startupEnabled=!app->settings.startupEnabled; if (app->settings.startupEnabled) registerStartupTask(); else unregisterStartupTask(); }
+            if (id == DASH_GAME_PROTECTION) setGameProtection(app,!app->settings.protectGames);
             if (id >= DASH_KEY_BASE && id < DASH_KEY_BASE+3) {
                 if (InputShare_isRecordingHotkey(app->inputShare)) InputShare_recordHotkey(app->inputShare,FALSE);
                 inlineEditorWindow=window;

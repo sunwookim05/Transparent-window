@@ -1,7 +1,7 @@
 /* Keep Win32 keyboard/checkbox semantics while painting the tray-menu theme. */
 static BOOL dashToggleId(int id) {
     return (id >= DASH_SHELL_ENABLE && id < DASH_SHELL_ENABLE+SHELL_AREA_COUNT) ||
-        id == DASH_EXPLORER || id == DASH_POPUPS || id == DASH_STARTUP ||
+        id == DASH_EXPLORER || id == DASH_POPUPS || id == DASH_STARTUP || id == DASH_GAME_PROTECTION ||
         id == DASH_SHARE_ENABLE || id == DASH_SHARE_EDGES || id == DASH_SHARE_RECONNECT;
 }
 static void dashWrite(HDC dc,const WCHAR* text,RECT rect,HFONT font,COLORREF color,UINT flags) {

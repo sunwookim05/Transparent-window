@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = 'docs/images/1.3.1',[switch]$AlphaOnly)
+param([string]$OutputDirectory = 'docs/images/1.4.0',[switch]$AlphaOnly,[switch]$GamesOnly)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 Add-Type -AssemblyName System.Drawing
@@ -79,7 +79,7 @@ try {
     [DashboardCapture]::SetForegroundWindow($window) | Out-Null
     foreach ($language in @('ko','en')) {
         & ./build/previewDashboard.exe --language $language
-        $pages = if ($AlphaOnly) { @(0) } else { @(0,1,2) }
+        $pages = if ($GamesOnly) { @(2) } elseif ($AlphaOnly) { @(0) } else { @(0,1,2) }
         foreach ($page in $pages) {
             & ./build/previewDashboard.exe --page $page
             Start-Sleep -Milliseconds 400
@@ -97,6 +97,15 @@ try {
                     Save-NativeCapture $window (Join-Path $destination "pc-$layout-$language.png") -FromScreen
                 }
             }
+        }
+        if ($GamesOnly) {
+            & ./build/previewDashboard.exe --games-menu
+            Start-Sleep -Milliseconds 400
+            $popup = [DashboardCapture]::FindSurface($helper.Id,'TransparencyContextSurface')
+            if (!$popup) { throw 'Game protection menu preview unavailable.' }
+            Save-NativeCapture $popup (Join-Path $destination "game-menu-$language.png") -FromScreen
+            & ./build/previewDashboard.exe --page 2
+            continue
         }
         if ($AlphaOnly) {
             & ./build/previewDashboard.exe --window-alpha
@@ -118,7 +127,7 @@ try {
         & ./build/previewDashboard.exe --page 1
         Start-Sleep -Milliseconds 150
     }
-    $viewCount = if ($AlphaOnly) { 6 } else { 16 }
+    $viewCount = if ($GamesOnly) { 4 } elseif ($AlphaOnly) { 6 } else { 16 }
     Write-Output "Captured $viewCount production UI views in $destination"
 } finally {
     if ($helper -and !$helper.HasExited) { & ./build/previewDashboard.exe --close; $helper.WaitForExit(5000) | Out-Null }

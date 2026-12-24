@@ -22,6 +22,7 @@ static void reset(Settings* self) {
     self->mediaTransparency = false;
     self->taskbarAlpha = self->startAlpha = self->notificationAlpha = 0;
     self->trayAlpha = self->quickSettingsAlpha = self->mediaAlpha = 0;
+    self->protectGames = true;
 }
 
 static int countModifiers(DWORD modifiers) {
@@ -120,6 +121,7 @@ static void load(Settings* self) {
     LOAD_ALPHA("MediaAlpha", mediaAlpha);
 #undef LOAD_BOOL
 #undef LOAD_ALPHA
+    if (readDword(key, "ProtectGames", &val) && val <= 1) self->protectGames = (boolean)val;
 
     RegCloseKey(key);
 }
@@ -167,6 +169,7 @@ static void save(Settings* self) {
     SAVE_FIELD("TrayAlpha", trayAlpha);
     SAVE_FIELD("QuickSettingsAlpha", quickSettingsAlpha);
     SAVE_FIELD("MediaAlpha", mediaAlpha);
+    SAVE_FIELD("ProtectGames", protectGames);
 #undef SAVE_FIELD
     RegCloseKey(key);
 }

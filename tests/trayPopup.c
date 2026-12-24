@@ -57,6 +57,13 @@ static void clickMenuRow(TrayMenuPopup* popup, int index) {
     pointerInput(rightClickNavigation ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP);
     pumpFor(60);
 }
+static int menuTextIndex(TrayMenuPopup* popup,const WCHAR* text) {
+    for (int i=0;i<popup->count;i++) {
+        MenuItemData* item=(MenuItemData*)popup->items[i].dwItemData;
+        if (item && !wcscmp(item->text,text)) return i;
+    }
+    assert(!"Menu text was not found"); return -1;
+}
 static void assertMenuAlive(void) {
     assert(activeTrayMenu && !activeTrayMenu->done);
     assert(GetCapture() == activeTrayMenu->popups[0].window);
@@ -110,8 +117,9 @@ static void assertMenuAlive(void) {
 static void checkSubmenuPointerIntent(void) {
     TrayMenuState* state = activeTrayMenu;
     TrayMenuPopup* parent = &state->popups[1];
-    assert(parent->selected == 3 && state->count == 3);
-    POINT origin = menuRowPoint(parent, 3, 16);
+    int hotkeys=menuTextIndex(parent,tr(STR_HOTKEYS));
+    assert(parent->selected == hotkeys && state->count == 3);
+    POINT origin = menuRowPoint(parent,hotkeys,16);
     RECT parentRect, childRect;
     GetWindowRect(parent->window, &parentRect);
     HWND child = state->popups[2].window;
@@ -120,7 +128,7 @@ static void checkSubmenuPointerIntent(void) {
     POINT diagonal = {state->popups[2].openDirection < 0 ? parentRect.left + 10 : parentRect.right - 10,
         origin.y - 18};
     SetCursorPos(diagonal.x, diagonal.y); pointerInput(MOUSEEVENTF_MOVE); pumpFor(40);
-    assert(state->hoverPending && parent->selected == 3 && state->popups[2].window == child);
+    assert(state->hoverPending && parent->selected == hotkeys && state->popups[2].window == child);
     POINT enter = {state->popups[2].openDirection < 0 ? childRect.right - 12 : childRect.left + 12, diagonal.y};
     SetCursorPos(enter.x, enter.y); pointerInput(MOUSEEVENTF_MOVE); pumpFor(40);
     assert(!state->hoverPending && state->count == 3 && state->popups[2].window == child);
@@ -129,9 +137,9 @@ static void checkSubmenuPointerIntent(void) {
     SetCursorPos(diagonal.x, diagonal.y); pointerInput(MOUSEEVENTF_MOVE); pumpFor(40);
     assert(state->hoverPending);
     pumpFor(TRAY_MENU_AIM_DELAY + 80);
-    assert(!state->hoverPending && parent->selected == 2 && state->count == 2);
-    clickMenuRow(parent, 3);
-    assert(state->count == 3 && parent->selected == 3);
+    assert(!state->hoverPending && parent->selected == hotkeys-1 && state->count == 2);
+    clickMenuRow(parent,hotkeys);
+    assert(state->count == 3 && parent->selected == hotkeys);
     assertMenuAlive();
 }
 static void checkAlphaMenu(App* app) {
@@ -143,6 +151,10 @@ static void checkAlphaMenu(App* app) {
     POINT top = menuRowPoint(popup, 0, 60);
     POINT bottom = menuRowPoint(popup, 0, popup->rows[0].bottom - popup->rows[0].top - 24);
     SetCursorPos(top.x, top.y); pointerInput(MOUSEEVENTF_LEFTDOWN); pumpFor(60);
+    if (!alphaDragging || app->settings.customAlpha != 255) {
+        POINT now; GetCursorPos(&now); char hit[128]={0}; GetClassNameA(WindowFromPoint(top),hit,128);
+        fprintf(stderr,"Alpha start: mode=%d right=%d dragging=%d alpha=%u levels=%d done=%d expected=%ld,%ld cursor=%ld,%ld hit=%s capture=%p popup=%p\n",mode,rightClickNavigation,alphaDragging,app->settings.customAlpha,activeTrayMenu->count,activeTrayMenu->done,top.x,top.y,now.x,now.y,hit,(void*)GetCapture(),(void*)popup->window);
+    }
     assert(alphaDragging && app->settings.customAlpha == 255);
     assert(app->transparency.getWindowAlpha(&app->transparency, autoExplorerTestWindow) == 255);
     assertMenuAlive();
@@ -224,16 +236,20 @@ static void checkHotkeyMenu(App* app) {
 static void CALLBACK checkMenu(HWND owner, UINT msg, UINT_PTR timer, DWORD time) {
     (void)msg; (void)timer; (void)time;
     if (++ticks > 100) { finishTrayMenu(0); return; }
+    if (!activeTrayMenu) fprintf(stderr,"Missing popup: mode=%d tick=%d checked=%d pending=%d right=%d idle=%d\n",mode,ticks,checked,trayMenuPending,rightClickNavigation,idleOpacityTest);
     assert(activeTrayMenu);
     assertMenuAlive();
     if (idleOpacityTest) { checked = true; finishTrayMenu(0); return; }
     if (mode == 4) {
         KillTimer(owner, 900);
         HWND root = activeTrayMenu->popups[0].window;
-        UINT keys[] = {VK_HOME, VK_RIGHT, VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN,
-            VK_DOWN, VK_DOWN, VK_DOWN, VK_RIGHT, VK_END, VK_RIGHT};
-        for (UINT i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
-            assert(PostMessage(root, WM_KEYDOWN, keys[i], 0));
+        assert(PostMessage(root,WM_KEYDOWN,VK_HOME,0));
+        assert(PostMessage(root,WM_KEYDOWN,VK_RIGHT,0)); pumpFor(30);
+        TrayMenuPopup* settings=&activeTrayMenu->popups[1];
+        int preset=menuTextIndex(settings,tr(STR_PRESET));
+        for (int i=0;i<preset;i++) assert(PostMessage(root,WM_KEYDOWN,VK_DOWN,0));
+        UINT keys[]={VK_RIGHT,VK_END,VK_RIGHT};
+        for (unsigned i=0;i<sizeof(keys)/sizeof(*keys);i++) assert(PostMessage(root,WM_KEYDOWN,keys[i],0));
         pumpFor(60);
         assert(activeTrayMenu->count == 4);
         checkAlphaMenu(appContext);
@@ -246,8 +262,8 @@ static void CALLBACK checkMenu(HWND owner, UINT msg, UINT_PTR timer, DWORD time)
     int expectedLevels = mode == 1 ? 4 : 3;
     if (activeTrayMenu->count < expectedLevels) {
         int level = activeTrayMenu->count - 1;
-        int index = level == 0 ? 3 : level == 1 ? (mode == 2 ? 3 : 7) : 4;
         TrayMenuPopup* popup = &activeTrayMenu->popups[level];
+        int index=level == 0 ? menuTextIndex(popup,tr(STR_SETTING)) : level == 1 ? menuTextIndex(popup,tr(mode == 2 ? STR_HOTKEYS : STR_PRESET)) : menuTextIndex(popup,tr(STR_CUSTOM_ALPHA));
         POINT point = menuRowPoint(popup, index, 16);
         SetCursorPos(point.x, point.y);
         pointerInput(rightClickNavigation ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN);
@@ -365,6 +381,7 @@ int main(void) {
             requestTrayMenu(app.trayWindow);
             pumpFor(40);
             KillTimer(app.trayWindow, 900);
+            if (!checked || ticks > 100) fprintf(stderr,"Menu scenario incomplete: mode=%d hook=%d ticks=%d checked=%d\n",mode,globalHook,ticks,checked);
             assert(checked && ticks <= 100);
             if (mode == 3) assert(app.settings.preset == PRESET_GHOST);
             assert(!activeTrayMenu && !inlineEditorWindow && !recordingAction && !alphaDragging);

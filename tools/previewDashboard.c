@@ -16,6 +16,7 @@ static WCHAR previewShareRoot[256];
 #define WM_PREVIEW_EXAMPLE (WM_APP+114)
 #define WM_PREVIEW_LAYOUT (WM_APP+115)
 #define WM_PREVIEW_ALPHA (WM_APP+116)
+#define WM_PREVIEW_GAMES (WM_APP+117)
 static App previewApp;
 static HWND previewBackdrop;
 static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l) {
@@ -50,6 +51,15 @@ static LRESULT CALLBACK previewProc(HWND window,UINT message,WPARAM w,LPARAM l) 
         refreshDashboard(); return 0;
     }
     if (message == WM_PREVIEW_PAGE) { if (activeTrayMenu) finishTrayMenu(0); showDashboard(&previewApp,(int)w); ShowWindow(dashboard.window,SW_SHOW); return 0; }
+    if (message == WM_PREVIEW_GAMES) {
+        RECT frame; GetWindowRect(dashboard.window,&frame); ShowWindow(dashboard.window,SW_HIDE);
+        HMENU options=CreatePopupMenu(); resetMenuItems();
+        appendDarkMenu(options,MF_STRING,ID_SETTING_EXPLORER,tr(STR_EXPLORER_AUTO),previewApp.settings.explorerAuto,false);
+        appendDarkMenu(options,MF_STRING,ID_SETTING_POPUPS,tr(STR_POPUP_TRANSPARENCY),previewApp.settings.popupTransparency,false);
+        appendDarkMenu(options,MF_STRING,ID_SETTING_GAME_PROTECTION,tr(STR_GAME_PROTECTION),previewApp.settings.protectGames,false);
+        trackTrayContextMenu(options,(POINT){frame.left+130,frame.top+190},window); DestroyMenu(options);
+        ShowWindow(dashboard.window,SW_SHOW); return 0;
+    }
     if (message == WM_PREVIEW_ALPHA) {
         RECT frame; GetWindowRect(dashboard.window,&frame); ShowWindow(dashboard.window,SW_HIDE);
         HMENU alpha=CreatePopupMenu(); resetMenuItems();
@@ -83,6 +93,7 @@ int main(int argc,char** argv) {
         if (!strcmp(argv[1],"--example") && argc > 2) SendMessageW(owner,WM_PREVIEW_EXAMPLE,atoi(argv[2]),0);
         if (!strcmp(argv[1],"--layout") && argc > 2) SendMessageW(owner,WM_PREVIEW_LAYOUT,!strcmp(argv[2],"grid"),0);
         if (!strcmp(argv[1],"--window-alpha")) PostMessageW(owner,WM_PREVIEW_ALPHA,0,0);
+        if (!strcmp(argv[1],"--games-menu")) PostMessageW(owner,WM_PREVIEW_GAMES,0,0);
         return 0;
     }
     swprintf(previewShareRoot,256,L"Software\\SystemTransparency.Preview\\InputShare-%lu",GetCurrentProcessId());

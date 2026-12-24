@@ -99,6 +99,9 @@ static DWORD WINAPI checkDashboard(void* parameter) {
     SendMessageW(GetDlgItem(dashboard.window,DASH_NAV_GENERAL),BM_CLICK,0,0);
     assert(dashboard.page == 2 && IsWindowVisible(dashControl(DASH_LANGUAGE)) && !IsWindowVisible(dashControl(DASH_WINDOW_ALPHA)));
     int updates=dashboardUpdates;
+    assert(app.settings.protectGames && SendMessageW(dashControl(DASH_GAME_PROTECTION),BM_GETCHECK,0,0) == BST_CHECKED);
+    SendMessageW(dashControl(DASH_GAME_PROTECTION),BM_CLICK,0,0); assert(!app.settings.protectGames);
+    SendMessageW(dashControl(DASH_GAME_PROTECTION),BM_CLICK,0,0); assert(app.settings.protectGames);
     SendMessageW(dashControl(DASH_EXPLORER),BM_CLICK,0,0);
     assert(!app.settings.explorerAuto && dashboardUpdates == updates+1);
     SendMessageW(dashControl(DASH_POPUPS),BM_CLICK,0,0); assert(!app.settings.popupTransparency);

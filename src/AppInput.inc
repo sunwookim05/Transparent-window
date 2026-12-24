@@ -164,6 +164,10 @@ static LRESULT CALLBACK mouseHook(int code, WPARAM w, LPARAM l) {
     HWND target = GetAncestor(WindowFromPoint(m->pt), GA_ROOT);
     if (!target)
         return CallNextHookEx(null, code, w, l);
+    if (gameProtectionBlocks(self,target)) {
+        self->tracker.restoreWindow(&self->tracker,&self->transparency,target);
+        return CallNextHookEx(null,code,w,l);
+    }
 
 
     if (w == WM_MBUTTONDOWN) {

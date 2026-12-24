@@ -1,6 +1,6 @@
 /* Private App implementation; included only by App.c in dependency order. */
 static boolean isAutoTarget(App* self, HWND hwnd) {
-    return self->transparency.isTarget(&self->transparency, hwnd);
+    return self->transparency.isTarget(&self->transparency, hwnd) && !gameProtectionBlocks(self,hwnd);
 }
 
 static boolean isOwnTrayMenu(HWND hwnd) {
@@ -48,6 +48,10 @@ static BYTE getCurrentAlpha(App* self) {
 
 static boolean applyTrackedAlpha(App* self, HWND hwnd, BYTE alpha) {
     if (!IsWindow(hwnd)) return false;
+    if (gameProtectionBlocks(self,hwnd)) {
+        self->tracker.restoreWindow(&self->tracker,&self->transparency,hwnd);
+        return false;
+    }
     self->tracker.track(&self->tracker, &self->transparency, hwnd);
     if (!self->tracker.isTracked(&self->tracker, hwnd)) return false;
     return self->transparency.apply(&self->transparency, hwnd, alpha);
@@ -104,6 +108,8 @@ static BOOL CALLBACK applyExplorerAutoWindow(HWND hwnd, LPARAM lParam) {
 }
 
 static void applyExplorerAutoAll(App* self) {
+    syncGameProtection(self);
+    restoreProtectedGameWindows(self);
     EnumWindows(applyExplorerAutoWindow, (LPARAM)self);
 }
 

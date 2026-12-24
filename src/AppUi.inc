@@ -52,7 +52,7 @@ typedef enum {
     STR_SHELL_START,
     STR_SHELL_NOTIFICATIONS,
     STR_SHELL_CLEAR,
-    STR_SHELL_TRAY, STR_SHELL_QUICK_SETTINGS, STR_SHELL_MEDIA, STR_SHELL_ENABLED
+    STR_SHELL_TRAY, STR_SHELL_QUICK_SETTINGS, STR_SHELL_MEDIA, STR_SHELL_ENABLED, STR_GAME_PROTECTION
 } StringId;
 
 static LanguageMode effectiveLanguage(App* self) {
@@ -125,6 +125,7 @@ static const WCHAR* textFor(LanguageMode language, StringId id) {
         case STR_SHELL_MEDIA: return ko ? L"미디어 카드" : L"Media Card";
         case STR_SHELL_ENABLED: return ko ? L"투명화 사용" : L"Enable Transparency";
         case STR_SHELL_CLEAR: return ko ? L"완전 투명" : L"Clear";
+        case STR_GAME_PROTECTION: return ko ? L"게임 자동 보호" : L"Automatically protect games";
     }
 
     return L"";

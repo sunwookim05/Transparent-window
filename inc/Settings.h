@@ -43,6 +43,7 @@ typedef struct SETTINGS {
     boolean mediaTransparency;
     BYTE taskbarAlpha, startAlpha, notificationAlpha;
     BYTE trayAlpha, quickSettingsAlpha, mediaAlpha;
+    boolean protectGames;
 
     void (*load)(struct SETTINGS*);
     void (*save)(struct SETTINGS*);

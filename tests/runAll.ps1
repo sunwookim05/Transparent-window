@@ -19,7 +19,7 @@ try {
     }
     if ($IncludeGui) {
         if (![Environment]::UserInteractive) { throw 'GUI tests requested without an interactive Windows session.' }
-        foreach ($check in @('runCoreEfficiency.ps1', 'runDashboard.ps1', 'runShareUi.ps1', 'runShellMenu.ps1', 'runShellTap.ps1', 'runTrayPopup.ps1')) {
+        foreach ($check in @('runCoreEfficiency.ps1', 'runGameProtection.ps1', 'runDashboard.ps1', 'runShareUi.ps1', 'runShellMenu.ps1', 'runShellTap.ps1', 'runTrayPopup.ps1')) {
             Write-Output "Running interactive $check"
             & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $check)
             if ($LASTEXITCODE -ne 0) { throw "Failed: $check" }

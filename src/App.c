@@ -5,9 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <wctype.h>
 #include <commctrl.h>
 #include <sddl.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 
 #include "App.h"
 #include "Installer.h"
@@ -44,6 +46,7 @@
 #define ID_SETTING_LANGUAGE  16
 #define ID_SETTING_POPUPS    17
 #define ID_DASHBOARD         18
+#define ID_SETTING_GAME_PROTECTION 19
 
 #define ID_PRESET_SOLID     20
 #define ID_PRESET_SOFT      21
@@ -164,6 +167,7 @@ static void appendDarkSeparator(HMENU menu) {
 #include "AppShell.inc"
 #include "AppDialogs.inc"
 #include "AppActions.inc"
+#include "AppGameProtection.inc"
 #include "AppWindows.inc"
 #include "ShareHotkeyUi.inc"
 
@@ -187,6 +191,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         return DefWindowProc(hwnd,msg,w,l);
     }
     if (msg == WM_DASHBOARD_OPEN) { showDashboard(self,(int)w); return 0; }
+    if (msg == WM_GAME_CATALOG_CHANGED) { restoreProtectedGameWindows(self); return 0; }
     if (msg == WM_SHARE_CHANGED) {
         InputShare_flushSettings(self->inputShare);
         InputShareSnapshot share; InputShare_snapshot(self->inputShare,&share);
@@ -316,6 +321,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
 
         appendDarkMenu(setting, MF_STRING, ID_SETTING_EXPLORER, tr(STR_EXPLORER_AUTO), self->settings.explorerAuto, false);
         appendDarkMenu(setting, MF_STRING, ID_SETTING_POPUPS, tr(STR_POPUP_TRANSPARENCY), self->settings.popupTransparency, false);
+        appendDarkMenu(setting, MF_STRING, ID_SETTING_GAME_PROTECTION, tr(STR_GAME_PROTECTION), self->settings.protectGames, false);
         appendDarkMenu(setting, MF_STRING, ID_SETTING_STARTUP, tr(STR_RUN_AT_STARTUP), self->settings.startupEnabled, false);
         appendDarkMenu(setting, MF_POPUP, (UINT_PTR)keysEditor, tr(STR_HOTKEYS), false, true);
         (void)displayLanguage;
@@ -401,6 +407,10 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
                 self->applyExplorerAutoAll(self);
                 break;
 
+            case ID_SETTING_GAME_PROTECTION:
+                setGameProtection(self,!self->settings.protectGames);
+                break;
+
             case ID_SETTING_POPUPS:
                 self->settings.popupTransparency = !self->settings.popupTransparency;
                 self->settings.save(&self->settings);
@@ -479,6 +489,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
 
 static void load(App* self) {
     self->settings.load(&self->settings);
+    self->gameProtection=gameProtectionCreate(self->settings.protectGames);
     EnumWindows(enumExplorerWindows, (LPARAM)self);
 }
 
@@ -493,6 +504,7 @@ static void run(App* self) {
     RegisterClassA(&wc);
 
     self->trayWindow = CreateWindowA(wc.lpszClassName, "", WS_OVERLAPPED | WS_SYSMENU, 0, 0, 0, 0, null, null, wc.hInstance, null);
+    gameProtectionSetOwner(self->gameProtection,self->trayWindow);
     self->inputShare = InputShare_create(self->trayWindow,WM_SHARE_CHANGED);
 
     addTrayIcon(self);
@@ -522,6 +534,7 @@ static void run(App* self) {
     if (self->keyHook) UnhookWindowsHookEx(self->keyHook);
     if (self->mouseHook) UnhookWindowsHookEx(self->mouseHook);
     if (self->foregroundEventHook) UnhookWinEvent(self->foregroundEventHook);
+    gameProtectionDestroy(self->gameProtection); self->gameProtection=NULL;
     // Waits for a thread, so not before the input hooks are gone.
     destroyDashboard();
     InputShare_destroy(self->inputShare); self->inputShare = null;

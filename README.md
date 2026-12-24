@@ -28,6 +28,7 @@ It is written in C with the Win32 API. The app is distributed as a single execut
   - emergency return with `Ctrl + Alt + F12` or the dashboard's **Return to this PC** button
   - automatic encrypted transport and release of held keys/buttons when a connection closes.
 - Automatic Explorer transparency for supported Windows Explorer and shell windows.
+- Automatic game protection, enabled by default: recognized games are excluded from automatic and shortcut-driven window transparency, using local Windows and launcher installation records without a list of individual game titles.
 - Manual transparency controls with configurable hotkeys:
   - default `Ctrl + Middle Click`: apply the selected preset to the active window.
   - default `Win + Middle Click`: restore the active window to full opacity.
@@ -89,6 +90,7 @@ Left-click the tray icon to open the dashboard. Right-click it for the existing 
 
 - `Setting > Explorer Auto Transparency`: enable or disable automatic transparency for supported Explorer windows.
 - `Setting > Popup Menu Transparency`: enable or disable best-effort transparency for popup/context menus.
+- `Setting > Automatically protect games`: keep recognized games out of window transparency changes. The same switch is available in the dashboard's **Settings** tab.
 - `Setting > Run at Startup`: enable or disable the startup scheduled task.
 - `Setting > Hotkeys`: record shortcut modifier keys inside the submenu.
 - `Setting > Language`: choose System default, English, or Korean.
@@ -102,6 +104,18 @@ Left-click the tray icon to open the dashboard. Right-click it for the existing 
 
 Release history: [all versions](docs/releases/README.md).
 
+## Automatic game protection
+
+Game protection is on by default. It reads local Windows game registrations and installed-game metadata from Steam, Epic, GOG, Ubisoft, Blizzard, Riot, and supported publishers' Windows uninstall records. Games with their own launchers can be recognized through these records too; no individual game names or NVIDIA hardware are required. Recognition is based on metadata and executable paths, so unsupported or unregistered games can be missed, and incorrect install records can misclassify an app.
+
+Recognized game windows skip automatic Explorer/popup transparency and the Apply, Restore and Adjust opacity shortcuts. Those mouse inputs continue to the game. If this app already changed a newly recognized window, it restores the original recorded opacity, layered style and color key. Shared Java and other runtime executables also require a supported game-rendering window class, so a registered runtime does not exclude every app that uses it.
+
+Only recognized games are protected: an ordinary browser, video player or other app remains eligible when fullscreen. The background worker refreshes local metadata every 30 seconds and watches Windows game-registration changes; mouse input does not rescan installations. No code is loaded into game processes. This does not guarantee compatibility with every game or anti-cheat system.
+
+![Game protection in the compact right-click menu](docs/images/1.4.0/game-menu-en.png)
+
+See [1.4.0 release notes](docs/releases/1.4.0.md) for detection sources, validation and limitations.
+
 ## Dashboard and PC sharing
 
 The compact settings window has no standard Windows title bar. Drag its top bar to move, resize from an edge, and close with **×** or Escape to keep the tray app running. **Transparency** controls Explorer's shared window preset and six independent shell backgrounds; **Settings** contains automatic modes, startup, language, and shortcut recording. Explorer/window controls show exact **alpha 60–255** in both interfaces: **60 most transparent, 255 opaque**. Each integer is selectable. System backgrounds use **0% opaque → 100% clear**.
@@ -109,7 +123,7 @@ The compact settings window has no standard Windows title bar. Drag its top bar 
 The settings window itself uses the same opacity as Explorer. Moving the slider or choosing a preset in either interface updates the window, enabled Explorer targets, and open tray menu immediately. Existing saved alpha values are retained.
 
 ![Exact Explorer alpha and independent background values](docs/images/1.3.1/dashboard-values-en.png)
-![General settings and shortcuts](docs/images/1.2.3/settings-en.png)
+![General settings, game protection and shortcuts](docs/images/1.4.0/settings-en.png)
 ![Four-in-a-row PC layout](docs/images/1.3.0/pc-row-en.png)
 ![2×2 PC layout](docs/images/1.3.0/pc-grid-en.png)
 

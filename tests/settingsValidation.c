@@ -2,13 +2,13 @@
 #include <assert.h>
 #include "../inc/Settings.h"
 
-enum { FIELD_COUNT = 22 };
+enum { FIELD_COUNT = 23 };
 static const char* fieldNames[FIELD_COUNT] = {
     "ExplorerAuto", "PopupTransparency", "StartupEnabled", "Preset", "CustomAlpha",
     "ApplyModifiers", "RestoreModifiers", "AdjustModifiers", "Language",
     "TaskbarTransparency", "StartTransparency", "NotificationTransparency", "ShellAlpha",
     "TrayTransparency", "QuickSettingsTransparency", "MediaTransparency",
-    "TaskbarAlpha", "StartAlpha", "NotificationAlpha", "TrayAlpha", "QuickSettingsAlpha", "MediaAlpha"
+    "TaskbarAlpha", "StartAlpha", "NotificationAlpha", "TrayAlpha", "QuickSettingsAlpha", "MediaAlpha", "ProtectGames"
 };
 typedef struct {
     DWORD type, size;
@@ -137,6 +137,7 @@ static DWORD fieldValue(const Settings* settings, int index) {
         case 19: return settings->trayAlpha;
         case 20: return settings->quickSettingsAlpha;
         case 21: return settings->mediaAlpha;
+        case 22: return settings->protectGames;
     }
     assert(!"Invalid setting index");
     return 0;
@@ -157,7 +158,7 @@ static void checkValidValue(int field, DWORD value) {
     Settings settings = new_Settings(), defaults = settings;
     loadChecked(&settings);
     for (int i = 0; i < FIELD_COUNT; i++) {
-        boolean migrated = (field == 12 && i >= 16) || (field == 9 && i == 13) || (field == 11 && (i == 14 || i == 15));
+        boolean migrated = (field == 12 && i >= 16 && i <= 21) || (field == 9 && i == 13) || (field == 11 && (i == 14 || i == 15));
         assert(fieldValue(&settings, i) == (i == field || migrated ? value : fieldValue(&defaults, i)));
     }
 }
@@ -183,14 +184,14 @@ int main(void) {
     loadChecked(&settings);
     assertUnchanged(&settings, &defaults);
 
-    DWORD valid[FIELD_COUNT] = {0, 1, 0, PRESET_CUSTOM, 60, 15, HOTKEY_MOD_WIN, 5, LANGUAGE_KOREAN, 1, 1, 1, 90, 0, 1, 0, 0, 80, 150, 200, 255, 123};
+    DWORD valid[FIELD_COUNT] = {0, 1, 0, PRESET_CUSTOM, 60, 15, HOTKEY_MOD_WIN, 5, LANGUAGE_KOREAN, 1, 1, 1, 90, 0, 1, 0, 0, 80, 150, 200, 255, 123, 1};
     resetRegistry();
     for (int i = 0; i < FIELD_COUNT; i++) storeValue(i, REG_DWORD, sizeof(DWORD), valid[i]);
     settings = new_Settings();
     loadChecked(&settings);
     for (int i = 0; i < FIELD_COUNT; i++) assert(fieldValue(&settings, i) == valid[i]);
 
-    int booleans[] = {0, 1, 2, 9, 10, 11, 13, 14, 15};
+    int booleans[] = {0, 1, 2, 9, 10, 11, 13, 14, 15, 22};
     for (size_t n = 0; n < sizeof(booleans) / sizeof(booleans[0]); n++) {
         int i = booleans[n];
         checkValidValue(i, 0); checkValidValue(i, 1);
@@ -211,7 +212,7 @@ int main(void) {
     DWORD shellAlphas[] = {0, 1, 59, 128, 255};
     for (size_t i = 0; i < sizeof(shellAlphas) / sizeof(shellAlphas[0]); i++) checkValidValue(12, shellAlphas[i]);
     checkInvalidValue(12, 256); checkInvalidValue(12, MAXDWORD);
-    for (int field = 16; field < FIELD_COUNT; field++) {
+    for (int field = 16; field <= 21; field++) {
         for (size_t i = 0; i < sizeof(shellAlphas) / sizeof(shellAlphas[0]); i++) checkValidValue(field, shellAlphas[i]);
         checkInvalidValue(field, 256); checkInvalidValue(field, MAXDWORD);
     }
@@ -220,7 +221,7 @@ int main(void) {
     storeValue(9, REG_DWORD, 4, 1); storeValue(11, REG_DWORD, 4, 1); storeValue(12, REG_DWORD, 4, 123);
     settings = new_Settings(); loadChecked(&settings);
     assert(settings.trayTransparency && settings.quickSettingsTransparency && settings.mediaTransparency);
-    for (int i = 16; i < FIELD_COUNT; i++) assert(fieldValue(&settings, i) == 123);
+    for (int i = 16; i <= 21; i++) assert(fieldValue(&settings, i) == 123);
     // A saved zero/off overrides migration; changing one surface preserves others.
     storeValue(15, REG_DWORD, 4, 0); storeValue(21, REG_DWORD, 4, 0);
     openCalls = queryCalls = closeCalls = 0;
