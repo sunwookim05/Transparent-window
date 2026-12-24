@@ -89,6 +89,8 @@ Right-click the tray icon to open the menu.
 - `Check for Updates`: manually check the latest GitHub Release.
 - `Open Log`: open the updater log file.
 
+Release history: [all versions](docs/releases/README.md).
+
 ## Screenshots
 
 Actual Windows 11 captures using the production menu and shell module. The blue grid is a temporary background window that makes transparency visible. Each area was adjusted separately; media screenshots contain visual metadata only.
@@ -120,7 +122,7 @@ Actual Windows 11 captures using the production menu and shell module. The blue 
 
 </details>
 
-See [1.1.19 release notes](releaseNotes-1.1.19.md) for changes and validation. To reproduce captures, build the app and run [tools/captureExamples.ps1](tools/captureExamples.ps1) with its native helper; see [the capture guide](docs/screenshots.md).
+See [1.1.19 release notes](docs/releases/1.1.19.md) for changes and validation. To reproduce captures, build the app and run [tools/captureExamples.ps1](tools/captureExamples.ps1) with its native helper; see [the capture guide](docs/screenshots.md).
 
 ## Updating
 

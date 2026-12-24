@@ -1,0 +1,6 @@
+# GitHub language statistics show the C application and its C include files.
+# Build/test scripts, resources and documentation remain in the repository.
+* linguist-detectable=false
+*.c linguist-detectable=true linguist-language=C
+*.h linguist-detectable=true linguist-language=C
+*.inc linguist-detectable=true linguist-language=C
