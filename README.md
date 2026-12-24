@@ -21,7 +21,8 @@ It is written in C with the Win32 API. The app is distributed as a single execut
   - enter the other computer's name; no secret key to type or copy
   - approve the first request on the other PC; subsequent connections remember the approved identity
   - cross the selected left/right screen edge to control the other PC, and cross back to return
-  - toggle screen-edge switching with `Ctrl + Alt + E` or its dashboard checkbox; turning it off returns control locally while keeping the connection
+  - toggle screen-edge switching with `Ctrl + Alt + Win` or its dashboard checkbox; turning it off returns control locally while keeping the connection
+  - record a different screen-edge shortcut from either the dashboard or the right-click Hotkeys menu
   - emergency return with `Ctrl + Alt + F12` or the dashboard's **Return to this PC** button
   - automatic encrypted transport and release of held keys/buttons when a connection closes.
 - Automatic Explorer transparency for supported Windows Explorer and shell windows.
@@ -101,23 +102,28 @@ Release history: [all versions](docs/releases/README.md).
 
 ## Dashboard and PC sharing
 
-![Dashboard](docs/images/1.2.1/dashboard-en.png)
-![PC sharing settings](docs/images/1.2.1/pc-sharing-en.png)
+![Dashboard](docs/images/1.2.2/dashboard-en.png)
+![PC sharing settings](docs/images/1.2.2/pc-sharing-en.png)
 
-1. Run version **1.2.1 or later on both Windows PCs** for the mouse-motion fixes, and use a private network profile on the same local network.
+1. Run version **1.2.2 or later on both Windows PCs** for the mouse-motion fixes, and use a private network profile on the same local network.
 2. Left-click each tray icon, open **PC sharing**, and enable sharing.
 3. Enter the other PC's **computer name**, shown as **This PC** in its dashboard, then click **Connect**.
 4. On the other PC, review the requesting name/address and click **Allow sharing** once. There is no secret key to enter.
 5. Move across the selected screen edge to control the other PC. Cross back or press **Ctrl + Alt + F12** to return. Changing the left/right position reconnects and updates the opposite position on the other PC.
-6. Press **Ctrl + Alt + E** to enable or disable screen-edge switching on this PC, or use **Screen edges** in the dashboard. Disabling returns any active control and keeps the connection open. The choice is saved per PC; both PCs must allow screen edges for takeover.
+6. Press **Ctrl + Alt + Win** to enable or disable screen-edge switching on this PC, or use **Screen edges** in the dashboard. Disabling returns any active control and keeps the connection open. The choice is saved per PC; both PCs must allow screen edges for takeover.
 
-Version 1.2.1 uses physical desktop coordinates across DPI settings and accumulates received mouse movement in order. Update **both PCs** to apply the sending and receiving fixes together.
+Version 1.2.2 sends Raw Input device deltas instead of subtracting cursor positions and accumulates received motion in order. Repeated legacy cursor coordinates produce no movement. Update **both PCs** to apply the sending and receiving fixes together.
+
+To change the shortcut, click **Record screen-edge shortcut** in PC sharing, or open **right-click → Setting → Hotkeys** and click the same recording row. Press the desired combination, then release all keys to save. Use at least two modifiers alone, or modifiers plus a regular key, such as `Ctrl + Shift + K`. Escape or clicking again cancels. The menu stays open while recording, and both interfaces display the same saved combination. The right-click Setting menu also has a **Screen-edge switching** toggle and **PC sharing settings** shortcut.
+
+![Right-click shortcut controls](docs/images/1.2.2/shortcut-menu-en.png)
+![Recording a screen-edge shortcut inside the menu](docs/images/1.2.2/shortcut-recording-en.png)
 
 Use **Disconnect** to end the current connection or **Forget saved PCs** to require approval again on this PC. The first version shares keyboard/mouse input for the signed-in desktop between two PCs. Clipboard/file transfer, the lock screen/UAC secure desktop, and IPv6-only networks are outside this version's scope.
 
 The app creates its device identity automatically with Windows cryptography and remembers approved peer certificates. When sharing is enabled it adds a TCP 49433 firewall rule restricted to the application, **private networks**, and **LocalSubnet**. Disabling sharing closes its listener and removes that rule. No network listener or identity is created while sharing has never been enabled.
 
-Validation includes real Windows TLS loopback connections, a complete input-sharing session with recorded input injection, shortcut autorepeat/modifier cleanup, and movement/DPI regressions. The mouse-motion fix still needs physical confirmation on the user's two PCs; see [1.2.1 notes](docs/releases/1.2.1.md).
+Validation includes real Windows TLS loopback connections, a complete input-sharing session with recorded input injection, Raw Input/no-drift regressions, and the production dashboard/right-click recorder on a private desktop. The mouse-motion fix still needs physical confirmation on the user's two PCs; see [1.2.2 notes](docs/releases/1.2.2.md).
 
 ## Screenshots
 

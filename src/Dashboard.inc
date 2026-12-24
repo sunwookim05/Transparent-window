@@ -24,6 +24,7 @@
 #define DASH_SHARE_DENY 3107
 #define DASH_SHARE_RETURN 3108
 #define DASH_SHARE_EDGES 3109
+#define DASH_SHARE_KEY 3110
 #define DASH_BG RGB(15,21,32)
 #define DASH_CARD RGB(24,33,47)
 #define DASH_EDGE RGB(43,56,75)
@@ -96,6 +97,7 @@ static void dashLayout(void) {
     dashPlace(DASH_SHARE_DENY,166,440,132,34,!home && share.pendingApproval);
     dashPlace(DASH_SHARE_DISCONNECT,20,664,150,36,!home);
     dashPlace(DASH_SHARE_FORGET,184,664,220,36,!home);
+    dashPlace(DASH_SHARE_KEY,420,654,width-440,52,!home);
     SCROLLINFO scroll={.cbSize=sizeof(scroll),.fMask=SIF_RANGE|SIF_PAGE|SIF_POS,
         .nMin=0,.nMax=735,.nPage=(UINT)bounds.bottom,.nPos=dashboard.scroll};
     SetScrollInfo(dashboard.content,SB_VERT,&scroll,TRUE);
@@ -115,9 +117,10 @@ static const WCHAR* dashShareStatus(const InputShareSnapshot* snapshot) {
     if (snapshot->controlling) return dashText(L"다른 PC를 조작하는 중",L"Controlling the other PC");
     if (snapshot->receiving) return dashText(L"다른 PC에서 이 PC를 조작하는 중",L"This PC is being controlled");
     if (snapshot->status == SHARE_CONNECTED && !snapshot->edgeSwitching)
-        return dashText(L"연결됨 · 화면 경계 넘김 꺼짐 (Ctrl + Alt + E)",L"Connected · screen-edge switching is off (Ctrl + Alt + E)");
+        return dashText(L"연결됨 · 화면 경계 넘김 꺼짐",L"Connected · screen-edge switching is off");
     if (snapshot->status == SHARE_FAILED) {
         switch (snapshot->error) {
+            case SHARE_INPUT_ERROR: return dashText(L"마우스 입력 등록 실패. 공유를 껐다가 다시 켜세요.",L"Mouse capture registration failed. Turn sharing off and on again.");
             case SHARE_NAME_INVALID: return dashText(L"올바른 컴퓨터 이름을 입력하세요.",L"Enter a valid computer name.");
             case SHARE_SELF: return dashText(L"다른 PC의 이름을 입력하세요.",L"Enter the other PC's name.");
             case SHARE_NOT_LOCAL: return dashText(L"같은 로컬 네트워크의 PC에 연결할 수 있습니다.",L"The other PC must be on the same local network.");
@@ -185,7 +188,9 @@ static void dashPaintContent(HDC dc) {
         dashWrite(dc,share.peerOnLeft ? peer : share.localName,a,dashboard.sectionFont,DASH_INK,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         dashWrite(dc,share.peerOnLeft ? share.localName : peer,b,dashboard.sectionFont,DASH_INK,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         dashWrite(dc,L"↔",dashRect(box+25,558,width-box*2-50,30),dashboard.titleFont,DASH_BLUE,DT_CENTER|DT_SINGLELINE);
-        dashWrite(dc,dashText(L"경계 넘김 켜기/끄기: Ctrl + Alt + E   ·   비상 복귀: Ctrl + Alt + F12",L"Screen edges on/off: Ctrl + Alt + E   ·   Emergency return: Ctrl + Alt + F12"),dashRect(20,712,width-40,30),dashboard.smallFont,DASH_DIM,DT_SINGLELINE);
+        WCHAR shortcut[128],hint[256]; shareKeyText(&share,shortcut,128);
+        swprintf(hint,256,effectiveLanguage(appContext) == LANGUAGE_KOREAN ? L"경계 넘김: %ls   ·   비상 복귀: Ctrl + Alt + F12" : L"Screen edges: %ls   ·   Emergency return: Ctrl + Alt + F12",shortcut);
+        dashWrite(dc,share.recordingHotkey ? shareKeyPrompt() : hint,dashRect(20,712,width-40,30),dashboard.smallFont,DASH_DIM,DT_SINGLELINE);
     }
 }
 
@@ -217,6 +222,9 @@ static void refreshDashboard(void) {
     InputShareSnapshot share; InputShare_snapshot(app->inputShare,&share);
     SendMessageW(dashControl(DASH_SHARE_ENABLE),BM_SETCHECK,share.enabled ? BST_CHECKED : BST_UNCHECKED,0);
     SendMessageW(dashControl(DASH_SHARE_EDGES),BM_SETCHECK,share.edgeSwitching ? BST_CHECKED : BST_UNCHECKED,0);
+    WCHAR shareShortcut[128],shareLabel[256]; shareKeyText(&share,shareShortcut,128);
+    swprintf(shareLabel,256,L"%ls\n%ls",share.recordingHotkey ? shareKeyPrompt() : shareKeyTitle(),shareShortcut);
+    SetWindowTextW(dashControl(DASH_SHARE_KEY),shareLabel);
     SendMessageW(dashControl(DASH_SHARE_SIDE),CB_SETCURSEL,share.peerOnLeft ? 0 : 1,0);
     if (!dashboard.nameDirty && GetFocus() != dashControl(DASH_SHARE_NAME)) SetWindowTextW(dashControl(DASH_SHARE_NAME),share.peerName);
     EnableWindow(dashControl(DASH_SHARE_CONNECT),!share.pendingApproval && share.status != SHARE_CONNECTING);
@@ -269,7 +277,8 @@ static void dashBuildControls(void) {
     dashAdd(L"BUTTON",tr(STR_RESET_SETTINGS),BS_OWNERDRAW,DASH_RESET);
     dashAdd(L"BUTTON",tr(STR_CHECK_FOR_UPDATES),BS_OWNERDRAW,DASH_UPDATE);
     dashAdd(L"BUTTON",dashText(L"PC 간 키보드·마우스 공유 사용",L"Enable keyboard and mouse sharing"),BS_AUTOCHECKBOX,DASH_SHARE_ENABLE);
-    dashAdd(L"BUTTON",dashText(L"화면 경계 넘김 (Ctrl + Alt + E)",L"Screen edges (Ctrl + Alt + E)"),BS_AUTOCHECKBOX,DASH_SHARE_EDGES);
+    dashAdd(L"BUTTON",dashText(L"화면 경계 넘김",L"Screen-edge switching"),BS_AUTOCHECKBOX,DASH_SHARE_EDGES);
+    dashAdd(L"BUTTON",shareKeyTitle(),BS_OWNERDRAW,DASH_SHARE_KEY);
     dashAdd(L"EDIT",L"",ES_AUTOHSCROLL,DASH_SHARE_NAME);
     SendMessageW(dashControl(DASH_SHARE_NAME),EM_SETLIMITTEXT,INPUT_SHARE_NAME-1,0);
     SendMessageW(dashControl(DASH_SHARE_NAME),EM_SETCUEBANNER,TRUE,(LPARAM)L"DESKTOP-NAME");
@@ -294,6 +303,7 @@ static void dashRebuildLabels(void) {
 static LRESULT CALLBACK dashboardProc(HWND window,UINT message,WPARAM w,LPARAM l) {
     App* app=appContext;
     if (message == WM_CLOSE) {
+        if (app && InputShare_isRecordingHotkey(app->inputShare)) InputShare_recordHotkey(app->inputShare,FALSE);
         if (inlineEditorWindow == window) { recordingAction=HOTKEY_ACTION_NONE; inlineEditorWindow=NULL; }
         ShowWindow(window,SW_HIDE); return 0;
     }
@@ -363,11 +373,13 @@ static LRESULT CALLBACK dashboardProc(HWND window,UINT message,WPARAM w,LPARAM l
         int id=LOWORD(w), notification=HIWORD(w);
         if (id == DASH_SHARE_NAME && notification == EN_CHANGE) { dashboard.nameDirty=TRUE; return 0; }
         if (id == IDCANCEL) {
+            if (InputShare_isRecordingHotkey(app->inputShare)) { InputShare_recordHotkey(app->inputShare,FALSE); refreshDashboard(); return 0; }
             if (recordingAction) { recordingAction=HOTKEY_ACTION_NONE; refreshDashboard(); }
             else ShowWindow(window,SW_HIDE);
             return 0;
         }
         if (id == DASH_NAV_HOME || id == DASH_NAV_SHARE) {
+            if (InputShare_isRecordingHotkey(app->inputShare)) InputShare_recordHotkey(app->inputShare,FALSE);
             recordingAction=HOTKEY_ACTION_NONE; dashboard.page=id-DASH_NAV_HOME; dashboard.scroll=0;
             refreshDashboard(); return 0;
         }
@@ -377,6 +389,7 @@ static LRESULT CALLBACK dashboardProc(HWND window,UINT message,WPARAM w,LPARAM l
             if (id == DASH_POPUPS) { app->settings.popupTransparency=!app->settings.popupTransparency; app->applyExplorerAutoAll(app); }
             if (id == DASH_STARTUP) { app->settings.startupEnabled=!app->settings.startupEnabled; if (app->settings.startupEnabled) registerStartupTask(); else unregisterStartupTask(); }
             if (id >= DASH_KEY_BASE && id < DASH_KEY_BASE+3) {
+                if (InputShare_isRecordingHotkey(app->inputShare)) InputShare_recordHotkey(app->inputShare,FALSE);
                 inlineEditorWindow=window;
                 int action=id-DASH_KEY_BASE+1;
                 recordingAction=recordingAction == action ? HOTKEY_ACTION_NONE : action;
@@ -393,6 +406,7 @@ static LRESULT CALLBACK dashboardProc(HWND window,UINT message,WPARAM w,LPARAM l
             if (id == DASH_SHARE_DENY) InputShare_approve(app->inputShare,FALSE);
             if (id == DASH_SHARE_RETURN) InputShare_return(app->inputShare);
             if (id == DASH_SHARE_EDGES) { InputShareSnapshot share; InputShare_snapshot(app->inputShare,&share); InputShare_setEdgeSwitching(app->inputShare,!share.edgeSwitching); }
+            if (id == DASH_SHARE_KEY) { recordingAction=HOTKEY_ACTION_NONE; InputShare_recordHotkey(app->inputShare,!InputShare_isRecordingHotkey(app->inputShare)); }
             if ((id >= DASH_EXPLORER && id <= DASH_STARTUP) || id == DASH_RESET) app->settings.save(&app->settings);
             if (id == DASH_RESET) dashRebuildLabels(); else refreshDashboard();
             return 0;

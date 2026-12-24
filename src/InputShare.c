@@ -29,8 +29,8 @@ typedef struct { WORD scan, flags; BOOL down; } ShareHeldKey;
 
 struct InputShare {
     volatile LONG references, enabled, closing, control, requestControl, releaseControl, disconnect;
-    volatile LONG command, approval, connected, trustGeneration, edgeSwitching, saveSettings, anchorPending;
-    HANDLE stop, abort, wake, approvalEvent, anchorReady, thread;
+    volatile LONG command, approval, connected, trustGeneration, edgeSwitching, saveSettings;
+    HANDLE stop, abort, wake, approvalEvent, thread;
     HWND owner; UINT notification;
     SRWLOCK stateLock, trustLock;
     InputShareSnapshot snapshot;
@@ -40,9 +40,13 @@ struct InputShare {
     SLIST_ENTRY* packetBatch;
     volatile LONG queueFailed;
     BOOL physicalKeys[256];
-    BOOL edgeKeyDown, edgeModifiers;
+    BOOL hotkeyLatched, recordingHotkey, recordedKeys[256];
+    DWORD hotkeyModifiers, recordedModifiers;
+    UINT hotkeyKey, recordedKey;
     RECT screen, peerScreen;
-    POINT anchor, receivedPoint;
+    POINT receivedPoint, rawAbsolutePoint;
+    HANDLE rawDevice;
+    BOOL rawRegistered, rawAbsoluteKnown;
     volatile LONG entryY;
     ULONGLONG cooldown;
     ShareHeldKey heldKeys[256]; DWORD heldButtons;
@@ -73,6 +77,25 @@ static RECT shareScreen(void) {
     return screen;
 }
 
+static DWORD shareModifier(UINT key) {
+    if (key == VK_CONTROL || key == VK_LCONTROL || key == VK_RCONTROL) return MOD_CONTROL;
+    if (key == VK_MENU || key == VK_LMENU || key == VK_RMENU) return MOD_ALT;
+    if (key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT) return MOD_SHIFT;
+    if (key == VK_LWIN || key == VK_RWIN) return MOD_WIN;
+    return 0;
+}
+static DWORD shareModifiers(InputShare* self) {
+    DWORD modifiers=0;
+    const UINT keys[]={VK_CONTROL,VK_LCONTROL,VK_RCONTROL,VK_MENU,VK_LMENU,VK_RMENU,VK_SHIFT,VK_LSHIFT,VK_RSHIFT,VK_LWIN,VK_RWIN};
+    for (unsigned i=0;i<sizeof(keys)/sizeof(*keys);i++) if (self->physicalKeys[keys[i]]) modifiers|=shareModifier(keys[i]);
+    return modifiers;
+}
+static BOOL shareValidHotkey(DWORD modifiers, UINT key) {
+    if (!modifiers || (modifiers & ~(MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_WIN))) return FALSE;
+    if (key) return key >= 8 && key <= 255 && key != VK_ESCAPE && !shareModifier(key);
+    return (modifiers & (modifiers-1)) != 0; /* At least two modifiers alone. */
+}
+
 static void shareNotify(InputShare* self) {
     HWND owner = self->owner;
     if (owner && !self->closing) PostMessageW(owner,self->notification,0,0);
@@ -93,13 +116,17 @@ static void shareSave(InputShare* self) {
     RegSetValueExW(key,L"Enabled",0,REG_DWORD,(BYTE*)&enabled,sizeof(enabled));
     RegSetValueExW(key,L"PeerOnLeft",0,REG_DWORD,(BYTE*)&left,sizeof(left));
     RegSetValueExW(key,L"EdgeSwitching",0,REG_DWORD,(BYTE*)&edges,sizeof(edges));
+    RegSetValueExW(key,L"HotkeyModifiers",0,REG_DWORD,(BYTE*)&self->hotkeyModifiers,sizeof(DWORD));
+    RegSetValueExW(key,L"HotkeyKey",0,REG_DWORD,(BYTE*)&self->hotkeyKey,sizeof(DWORD));
     RegSetValueExW(key,L"ComputerName",0,REG_SZ,(BYTE*)snapshot.peerName,(DWORD)((wcslen(snapshot.peerName)+1)*sizeof(WCHAR)));
     RegCloseKey(key);
 }
 
-static void shareSaveEdges(InputShare* self) {
+static void shareSavePreferences(InputShare* self) {
     DWORD edges=self->edgeSwitching != 0;
     RegSetKeyValueW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,L"EdgeSwitching",REG_DWORD,&edges,sizeof(edges));
+    RegSetKeyValueW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,L"HotkeyModifiers",REG_DWORD,&self->hotkeyModifiers,sizeof(DWORD));
+    RegSetKeyValueW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,L"HotkeyKey",REG_DWORD,&self->hotkeyKey,sizeof(DWORD));
 }
 
 static int shareTrust(const WCHAR* name, const BYTE fingerprint[32], BOOL save) {
@@ -351,14 +378,9 @@ static BOOL sharePair(InputShare* self, ShareTls* tls, BOOL server, const WCHAR*
 }
 
 static BOOL shareBeginSending(InputShare* self, ShareTls* tls) {
-    self->anchor=(POINT){self->screen.left+(self->screen.right-self->screen.left)/2,
-        self->screen.top+(self->screen.bottom-self->screen.top)/2};
-    ResetEvent(self->anchorReady); InterlockedExchange(&self->anchorPending,1);
-    if (!shareWarp(self->screen,self->anchor.x,self->anchor.y)) { InterlockedExchange(&self->anchorPending,0); return FALSE; }
-    HANDLE events[]={self->abort,self->anchorReady};
-    DWORD positioned=WaitForMultipleObjects(2,events,FALSE,1000);
-    InterlockedExchange(&self->anchorPending,0);
-    if (positioned != WAIT_OBJECT_0+1) return FALSE;
+    /* Cursor positions in WH_MOUSE_LL are not hardware movement deltas.
+     * Raw Input supplies motion even while legacy movement is swallowed. */
+    self->rawAbsoluteKnown=FALSE;
     for (int key=8;key<256;key++) if (self->physicalKeys[key] || (GetAsyncKeyState(key) & 0x8000)) {
         self->physicalKeys[key]=TRUE;
         DWORD scan=MapVirtualKeyW((UINT)key,MAPVK_VK_TO_VSC_EX);
@@ -454,7 +476,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
     ULONGLONG lastReceived=GetTickCount64(), lastPing=lastReceived;
     InputShareError error=SHARE_OK;
     while (self->enabled && !self->disconnect && !shareStopped(self->stop)) {
-        if (InterlockedExchange(&self->saveSettings,0)) shareSaveEdges(self);
+        InputShare_flushSettings(self);
         if (self->queueFailed) { error=SHARE_QUEUE_FULL; break; }
         if (InterlockedExchange(&self->releaseControl,0)) {
             shareControlOff(self);
@@ -533,7 +555,7 @@ static SOCKET shareListen(void) {
 static void shareReleaseReference(InputShare* self) {
     if (InterlockedDecrement(&self->references)) return;
     if (self->thread) CloseHandle(self->thread);
-    CloseHandle(self->stop); CloseHandle(self->abort); CloseHandle(self->wake); CloseHandle(self->approvalEvent); CloseHandle(self->anchorReady);
+    CloseHandle(self->stop); CloseHandle(self->abort); CloseHandle(self->wake); CloseHandle(self->approvalEvent);
     _aligned_free(self->packetPool);
     SecureZeroMemory(self,sizeof(*self)); free(self);
 }
@@ -545,7 +567,7 @@ static DWORD WINAPI shareWorker(void* parameter) {
     SOCKET listener=INVALID_SOCKET; ShareIdentity identity={0};
     WSAEVENT acceptEvent=WSACreateEvent(); BOOL firewall=FALSE;
     while (!shareStopped(self->stop)) {
-        if (InterlockedExchange(&self->saveSettings,0)) shareSaveEdges(self);
+        InputShare_flushSettings(self);
         if (!self->enabled) {
             if (listener != INVALID_SOCKET) { closesocket(listener); listener=INVALID_SOCKET; }
             identityClose(&identity);
@@ -614,16 +636,15 @@ static DWORD WINAPI shareWorker(void* parameter) {
 InputShare* InputShare_create(HWND owner, UINT notification) {
     InputShare* self=calloc(1,sizeof(*self)); if (!self) return NULL;
     self->references=1; self->owner=owner; self->notification=notification; self->screen=shareScreen(); self->edgeSwitching=TRUE;
+    self->hotkeyModifiers=MOD_CONTROL|MOD_ALT|MOD_WIN;
     self->stop=CreateEventW(NULL,TRUE,FALSE,NULL); self->wake=CreateEventW(NULL,FALSE,FALSE,NULL);
     self->abort=CreateEventW(NULL,TRUE,FALSE,NULL);
     self->approvalEvent=CreateEventW(NULL,FALSE,FALSE,NULL);
-    self->anchorReady=CreateEventW(NULL,FALSE,FALSE,NULL);
-    if (!self->stop || !self->abort || !self->wake || !self->approvalEvent || !self->anchorReady || !initializePacketQueue(self)) {
+    if (!self->stop || !self->abort || !self->wake || !self->approvalEvent || !initializePacketQueue(self)) {
         if (self->stop) CloseHandle(self->stop);
         if (self->wake) CloseHandle(self->wake);
         if (self->abort) CloseHandle(self->abort);
         if (self->approvalEvent) CloseHandle(self->approvalEvent);
-        if (self->anchorReady) CloseHandle(self->anchorReady);
         _aligned_free(self->packetPool);
         free(self); return NULL;
     }
@@ -637,6 +658,13 @@ InputShare* InputShare_create(HWND owner, UINT notification) {
         if (RegQueryValueExW(key,L"PeerOnLeft",NULL,&type,(BYTE*)&value,&size) == ERROR_SUCCESS && type == REG_DWORD && size == 4 && value == 1) self->snapshot.peerOnLeft=TRUE;
         size=sizeof(DWORD); value=1;
         if (RegQueryValueExW(key,L"EdgeSwitching",NULL,&type,(BYTE*)&value,&size) == ERROR_SUCCESS && type == REG_DWORD && size == 4 && value <= 1) self->edgeSwitching=(LONG)value;
+        DWORD modifiers=0,hotkey=0; size=sizeof(DWORD);
+        if (RegQueryValueExW(key,L"HotkeyModifiers",NULL,&type,(BYTE*)&modifiers,&size) == ERROR_SUCCESS && type == REG_DWORD && size == 4) {
+            size=sizeof(DWORD);
+            if (RegQueryValueExW(key,L"HotkeyKey",NULL,&type,(BYTE*)&hotkey,&size) == ERROR_SUCCESS && type == REG_DWORD && size == 4 && shareValidHotkey(modifiers,hotkey)) {
+                self->hotkeyModifiers=modifiers; self->hotkeyKey=hotkey;
+            }
+        }
         WCHAR name[INPUT_SHARE_NAME]={0}; size=sizeof(name);
         if (RegQueryValueExW(key,L"ComputerName",NULL,&type,(BYTE*)name,&size) == ERROR_SUCCESS && type == REG_SZ && size >= 2 && size <= sizeof(name) && name[size/2-1] == 0 && InputShare_validName(name))
             lstrcpynW(self->snapshot.peerName,name,INPUT_SHARE_NAME);
@@ -649,7 +677,11 @@ InputShare* InputShare_create(HWND owner, UINT notification) {
 
 void InputShare_destroy(InputShare* self) {
     if (!self) return;
-    if (InterlockedExchange(&self->saveSettings,0)) shareSaveEdges(self);
+    InputShare_flushSettings(self);
+    if (self->rawRegistered) {
+        RAWINPUTDEVICE device={1,2,RIDEV_REMOVE,NULL}; RegisterRawInputDevices(&device,1,sizeof(device));
+        self->rawRegistered=FALSE;
+    }
     InterlockedExchange(&self->closing,1); InterlockedExchange(&self->enabled,0);
     self->owner=NULL; SetEvent(self->stop); SetEvent(self->abort); SetEvent(self->wake); SetEvent(self->approvalEvent);
     if (self->thread) WaitForSingleObject(self->thread,3000);
@@ -661,10 +693,24 @@ void InputShare_snapshot(InputShare* self, InputShareSnapshot* snapshot) {
     AcquireSRWLockShared(&self->stateLock); *snapshot=self->snapshot; ReleaseSRWLockShared(&self->stateLock);
     snapshot->enabled=self->enabled != 0; snapshot->controlling=self->control == 1; snapshot->receiving=self->control == 2;
     snapshot->edgeSwitching=self->edgeSwitching != 0;
+    snapshot->hotkeyModifiers=self->hotkeyModifiers; snapshot->hotkeyKey=self->hotkeyKey;
+    snapshot->recordingHotkey=self->recordingHotkey;
 }
 
 void InputShare_enable(InputShare* self, BOOL enabled) {
     if (!self || self->closing) return;
+    if (enabled && self->owner && !self->rawRegistered) {
+        RAWINPUTDEVICE device={1,2,RIDEV_INPUTSINK,self->owner};
+        if (!RegisterRawInputDevices(&device,1,sizeof(device))) {
+            InterlockedExchange(&self->enabled,0);
+            shareStatus(self,SHARE_FAILED,SHARE_INPUT_ERROR); return;
+        }
+        self->rawRegistered=TRUE;
+    }
+    if (!enabled && self->rawRegistered) {
+        RAWINPUTDEVICE device={1,2,RIDEV_REMOVE,NULL}; RegisterRawInputDevices(&device,1,sizeof(device));
+        self->rawRegistered=FALSE;
+    }
     InterlockedExchange(&self->enabled,enabled != FALSE);
     if (enabled && !self->thread) {
         InterlockedIncrement(&self->references);
@@ -682,7 +728,8 @@ BOOL InputShare_connect(InputShare* self, const WCHAR* computer) {
     AcquireSRWLockExclusive(&self->stateLock);
     lstrcpynW(self->target,computer,INPUT_SHARE_NAME); lstrcpynW(self->snapshot.peerName,computer,INPUT_SHARE_NAME);
     ReleaseSRWLockExclusive(&self->stateLock);
-    InputShare_enable(self,TRUE); shareStatus(self,SHARE_CONNECTING,SHARE_OK);
+    InputShare_enable(self,TRUE); if (!self->enabled) return FALSE;
+    shareStatus(self,SHARE_CONNECTING,SHARE_OK);
     InterlockedExchange(&self->command,1); SetEvent(self->wake); return TRUE;
 }
 
@@ -702,16 +749,77 @@ void InputShare_setEdgeSwitching(InputShare* self, BOOL enabled) {
     if (!self || self->closing) return;
     InterlockedExchange(&self->edgeSwitching,enabled != FALSE);
     if (!enabled) InputShare_return(self);
-    if (self->thread) { InterlockedExchange(&self->saveSettings,1); SetEvent(self->wake); }
-    else shareSaveEdges(self);
+    InterlockedExchange(&self->saveSettings,1); SetEvent(self->wake);
+    if (!self->thread && !self->owner) InputShare_flushSettings(self);
     shareNotify(self);
 }
 
-void InputShare_observeMouse(InputShare* self, WPARAM message, const MSLLHOOKSTRUCT* mouse) {
-    if (self && mouse && self->anchorPending && message == WM_MOUSEMOVE && mouse->dwExtraInfo == SHARE_INPUT_MARK) {
-        self->anchor=mouse->pt;
-        InterlockedExchange(&self->anchorPending,0); SetEvent(self->anchorReady);
+void InputShare_flushSettings(InputShare* self) {
+    if (self && InterlockedExchange(&self->saveSettings,0)) shareSavePreferences(self);
+}
+
+BOOL InputShare_setHotkey(InputShare* self, DWORD modifiers, UINT key) {
+    if (!self || self->closing || !shareValidHotkey(modifiers,key)) return FALSE;
+    self->hotkeyModifiers=modifiers; self->hotkeyKey=key; self->recordingHotkey=FALSE;
+    InterlockedExchange(&self->saveSettings,1); SetEvent(self->wake);
+    if (!self->thread && !self->owner) InputShare_flushSettings(self);
+    shareNotify(self); return TRUE;
+}
+
+static void shareClearLocalModifiers(InputShare* self) {
+    BOOL win=self->physicalKeys[VK_LWIN] || self->physicalKeys[VK_RWIN];
+    INPUT input={.type=INPUT_KEYBOARD};
+    if (win) { input.ki.wVk=VK_CONTROL; shareInject(input); }
+    /* Release Win while Ctrl is held to prevent the Start menu opening. */
+    const UINT keys[]={VK_LWIN,VK_RWIN,VK_LMENU,VK_RMENU,VK_MENU,VK_LSHIFT,VK_RSHIFT,VK_SHIFT,VK_LCONTROL,VK_RCONTROL,VK_CONTROL};
+    input.ki.dwFlags=KEYEVENTF_KEYUP;
+    for (unsigned i=0;i<sizeof(keys)/sizeof(*keys);i++) if (self->physicalKeys[keys[i]]) {
+        input.ki.wVk=(WORD)keys[i]; shareInject(input);
     }
+    if (win) { input.ki.wVk=VK_CONTROL; shareInject(input); }
+}
+
+void InputShare_recordHotkey(InputShare* self, BOOL recording) {
+    if (!self || self->closing) return;
+    InputShare_return(self); self->recordingHotkey=recording != FALSE;
+    self->recordedModifiers=shareModifiers(self); self->recordedKey=0;
+    if (recording) shareClearLocalModifiers(self);
+    shareNotify(self);
+}
+BOOL InputShare_isRecordingHotkey(InputShare* self) { return self && self->recordingHotkey; }
+BOOL InputShare_capturesKey(InputShare* self, UINT key) {
+    return self && (self->recordingHotkey || self->hotkeyLatched || (key < 256 && self->recordedKeys[key]));
+}
+
+static void shareRawMouse(InputShare* self, HANDLE device, const RAWMOUSE* mouse) {
+    if (!self || !self->enabled || !self->connected || self->control != 1 || self->queueFailed ||
+            !mouse || mouse->ulExtraInformation == (ULONG)SHARE_INPUT_MARK) return;
+    LONG dx=mouse->lLastX,dy=mouse->lLastY;
+    if (mouse->usFlags & MOUSE_MOVE_ABSOLUTE) {
+        RECT bounds=self->screen;
+        if (!(mouse->usFlags & MOUSE_VIRTUAL_DESKTOP)) {
+            MONITORINFO monitor={.cbSize=sizeof(monitor)};
+            if (!GetMonitorInfoW(MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTOPRIMARY),&monitor)) return;
+            bounds=monitor.rcMonitor;
+        }
+        POINT point={bounds.left+(LONG)((LONGLONG)max(0,min(65535,dx))*(bounds.right-bounds.left-1)/65535),
+            bounds.top+(LONG)((LONGLONG)max(0,min(65535,dy))*(bounds.bottom-bounds.top-1)/65535)};
+        BOOL known=self->rawAbsoluteKnown && self->rawDevice == device;
+        dx=point.x-self->rawAbsolutePoint.x; dy=point.y-self->rawAbsolutePoint.y;
+        self->rawAbsolutePoint=point; self->rawDevice=device; self->rawAbsoluteKnown=TRUE;
+        if (!known) return; /* The first sample establishes an origin, never a jump. */
+    } else self->rawAbsoluteKnown=FALSE;
+    if (!dx && !dy) return;
+    if (dx < -1048576 || dx > 1048576 || dy < -1048576 || dy > 1048576) { InputShare_return(self); return; }
+    queuePacket(self,sharePacket(SP_MOVE,dx,dy,0,0));
+}
+
+void InputShare_rawInput(InputShare* self, HRAWINPUT handle) {
+    if (!self || !self->enabled || !self->connected || self->control != 1) return;
+    RAWINPUT input; UINT size=sizeof(input);
+    UINT read=GetRawInputData(handle,RID_INPUT,&input,&size,sizeof(RAWINPUTHEADER));
+    if (read == (UINT)-1 || read < sizeof(RAWINPUTHEADER)+sizeof(RAWMOUSE) || input.header.dwType != RIM_TYPEMOUSE) return;
+    shareRawMouse(self,input.header.hDevice,&input.data.mouse);
 }
 void InputShare_approve(InputShare* self, BOOL allow) {
     if (!self || !self->snapshot.pendingApproval) return;
@@ -739,6 +847,8 @@ void InputShare_reset(InputShare* self) {
     if (!self) return;
     InputShare_enable(self,FALSE); InputShare_forget(self);
     InterlockedExchange(&self->edgeSwitching,TRUE);
+    self->hotkeyModifiers=MOD_CONTROL|MOD_ALT|MOD_WIN; self->hotkeyKey=0;
+    self->recordingHotkey=self->hotkeyLatched=FALSE;
     AcquireSRWLockExclusive(&self->stateLock); self->snapshot.peerName[0]=0; self->snapshot.peerOnLeft=FALSE; ReleaseSRWLockExclusive(&self->stateLock);
     RegDeleteTreeW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY);
 }
@@ -760,29 +870,36 @@ void InputShare_removeInstallation(void) {
 }
 
 BOOL InputShare_keyboard(InputShare* self, WPARAM message, const KBDLLHOOKSTRUCT* key) {
-    if (!self || !self->enabled || !key || key->dwExtraInfo == SHARE_INPUT_MARK || (key->flags & LLKHF_INJECTED) || key->vkCode > 255) return FALSE;
+    if (!self || !key || key->dwExtraInfo == SHARE_INPUT_MARK || (key->flags & LLKHF_INJECTED) || key->vkCode > 255) return FALSE;
     BOOL down=message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
     BOOL up=message == WM_KEYUP || message == WM_SYSKEYUP;
     if (!down && !up) return FALSE;
     self->physicalKeys[key->vkCode]=down;
-    BOOL ctrl=self->physicalKeys[VK_LCONTROL] || self->physicalKeys[VK_RCONTROL] || self->physicalKeys[VK_CONTROL];
-    BOOL alt=self->physicalKeys[VK_LMENU] || self->physicalKeys[VK_RMENU] || self->physicalKeys[VK_MENU];
-    if (key->vkCode == 'E' && (self->edgeKeyDown || (down && ctrl && alt))) {
-        if (down && !self->edgeKeyDown) {
-            self->edgeKeyDown=TRUE; self->edgeModifiers=TRUE;
-            InputShare_setEdgeSwitching(self,!self->edgeSwitching);
+    DWORD modifiers=shareModifiers(self),modifier=shareModifier((UINT)key->vkCode);
+    if (self->recordingHotkey) {
+        BOOL swallowed=down || self->recordedKeys[key->vkCode];
+        self->recordedKeys[key->vkCode]=down;
+        if (down && key->vkCode == VK_ESCAPE) { InputShare_recordHotkey(self,FALSE); return TRUE; }
+        self->recordedModifiers|=modifiers|modifier;
+        if (down && !modifier) self->recordedKey=(UINT)key->vkCode;
+        if (!modifiers && (!self->recordedKey || !self->physicalKeys[self->recordedKey]) && self->recordedModifiers) {
+            if (!InputShare_setHotkey(self,self->recordedModifiers,self->recordedKey)) {
+                self->recordedModifiers=0; self->recordedKey=0; shareNotify(self);
+            }
         }
-        if (up) self->edgeKeyDown=FALSE;
-        return TRUE;
+        return swallowed;
     }
-    BOOL modifier=key->vkCode == VK_CONTROL || key->vkCode == VK_LCONTROL || key->vkCode == VK_RCONTROL ||
-        key->vkCode == VK_MENU || key->vkCode == VK_LMENU || key->vkCode == VK_RMENU;
-    if (modifier && self->edgeModifiers) {
-        if (!ctrl && !alt) self->edgeModifiers=FALSE;
-        /* Their down events may already have reached the local desktop. Let
-         * releases clear Windows and the app's normal modifier tracking. */
-        return down;
+    if (up && self->recordedKeys[key->vkCode]) { self->recordedKeys[key->vkCode]=FALSE; return TRUE; }
+    if (self->hotkeyLatched) {
+        if (!modifiers && (!self->hotkeyKey || !self->physicalKeys[self->hotkeyKey])) self->hotkeyLatched=FALSE;
+        if (modifier || key->vkCode == self->hotkeyKey) return TRUE;
     }
+    if (!self->enabled) return FALSE;
+    if (down && modifiers == self->hotkeyModifiers && (!self->hotkeyKey || key->vkCode == self->hotkeyKey)) {
+        self->hotkeyLatched=TRUE;
+        InputShare_setEdgeSwitching(self,!self->edgeSwitching); shareClearLocalModifiers(self); return TRUE;
+    }
+    BOOL ctrl=(modifiers & MOD_CONTROL) != 0,alt=(modifiers & MOD_ALT) != 0;
     if (down && key->vkCode == VK_F12 && ctrl && alt && self->connected) {
         InputShare_return(self); return TRUE;
     }
@@ -792,11 +909,10 @@ BOOL InputShare_keyboard(InputShare* self, WPARAM message, const KBDLLHOOKSTRUCT
 }
 
 BOOL InputShare_mouse(InputShare* self, WPARAM message, const MSLLHOOKSTRUCT* mouse) {
-    InputShare_observeMouse(self,message,mouse);
     if (!self || !self->enabled || !self->connected || !mouse || mouse->dwExtraInfo == SHARE_INPUT_MARK || (mouse->flags & LLMHF_INJECTED)) return FALSE;
     if (self->control == 2) { InputShare_return(self); return FALSE; }
     if (self->control != 1) {
-        if (message == WM_MOUSEMOVE && self->edgeSwitching && !self->edgeKeyDown && !self->edgeModifiers &&
+        if (message == WM_MOUSEMOVE && self->edgeSwitching && !self->hotkeyLatched && !self->recordingHotkey &&
                 !self->requestControl && GetTickCount64() >= self->cooldown &&
                 (self->snapshot.peerOnLeft ? mouse->pt.x <= self->screen.left : mouse->pt.x >= self->screen.right-1)) {
             LONG y=(LONG)((LONGLONG)max(0,min(self->screen.bottom-self->screen.top-1,mouse->pt.y-self->screen.top))*65535/max(1,self->screen.bottom-self->screen.top-1));
@@ -806,7 +922,7 @@ BOOL InputShare_mouse(InputShare* self, WPARAM message, const MSLLHOOKSTRUCT* mo
         return FALSE;
     }
     if (self->queueFailed) return FALSE;
-    if (message == WM_MOUSEMOVE) return queuePacket(self,sharePacket(SP_MOVE,mouse->pt.x-self->anchor.x,mouse->pt.y-self->anchor.y,0,0));
+    if (message == WM_MOUSEMOVE) return TRUE; /* WM_INPUT is the only movement sender. */
     int button=-1; BOOL up=FALSE;
     switch (message) {
         case WM_LBUTTONDOWN: button=0; break; case WM_LBUTTONUP: button=0; up=TRUE; break;

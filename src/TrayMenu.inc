@@ -39,6 +39,7 @@ static void cancelTrayMenuHover(TrayMenuState* state) {
 static int menuRecordingAction(UINT id) {
     return id >= ID_PANEL_APPLY && id <= ID_PANEL_ADJUST ? (int)(id - ID_PANEL_APPLY + 1) : HOTKEY_ACTION_NONE;
 }
+static boolean isShortcutPanel(UINT id) { return id == ID_PANEL_SHARE_KEY || menuRecordingAction(id); }
 
 static void repaintTrayMenu(void) {
     if (!activeTrayMenu) return;
@@ -48,6 +49,9 @@ static void repaintTrayMenu(void) {
             MENUITEMINFOW* info = &popup->items[j];
             MenuItemData* item = (MenuItemData*)info->dwItemData;
             if (!item) continue;
+            if (info->wID == ID_SHARE_EDGES) {
+                InputShareSnapshot share; InputShare_snapshot(appContext->inputShare,&share); item->checked=share.edgeSwitching;
+            }
             if (!info->hSubMenu && info->wID >= ID_PRESET_SOLID && info->wID <= ID_PRESET_GHOST)
                 item->checked = appContext->settings.preset == (TransparencyPreset)(info->wID - ID_PRESET_SOLID);
             if (!info->hSubMenu && ((info->wID >= ID_SHELL_TASKBAR && info->wID < ID_SHELL_TASKBAR + SHELL_AREA_COUNT) || shellPresetAlpha(info->wID) >= 0))
@@ -104,8 +108,15 @@ static void changeMenuAlpha(TrayMenuPopup* popup, int index, POINT point) {
 }
 
 static void startMenuRecording(HWND window, UINT id) {
+    if (id == ID_PANEL_SHARE_KEY) {
+        if (!activeTrayMenu) return;
+        inlineEditorWindow=window; recordingAction=HOTKEY_ACTION_NONE;
+        InputShare_recordHotkey(appContext->inputShare,!InputShare_isRecordingHotkey(appContext->inputShare));
+        repaintTrayMenu(); return;
+    }
     int action = menuRecordingAction(id);
     if (!action || !activeTrayMenu) return;
+    if (InputShare_isRecordingHotkey(appContext->inputShare)) InputShare_recordHotkey(appContext->inputShare,FALSE);
     inlineEditorWindow = window;
     recordingAction = recordingAction == action ? HOTKEY_ACTION_NONE : action;
     repaintTrayMenu();
@@ -137,6 +148,15 @@ static void drawEditableMenuRow(DRAWITEMSTRUCT* draw, UINT id) {
         DrawTextW(draw->hDC, L"255", -1, &limit, DT_CENTER | DT_SINGLELINE);
         limit.top = rect.bottom - 18; limit.bottom = rect.bottom;
         DrawTextW(draw->hDC, minimum ? L"60" : L"0", -1, &limit, DT_CENTER | DT_SINGLELINE);
+    } else if (id == ID_PANEL_SHARE_KEY) {
+        InputShareSnapshot share; InputShare_snapshot(appContext->inputShare,&share);
+        WCHAR shortcut[128]; shareKeyText(&share,shortcut,128);
+        if (draw->itemState & ODS_SELECTED) paintTrayCard(draw->hDC,rect,UI_MENU_HOVER,UI_MENU_HOVER);
+        RECT title=rect; title.left+=14; title.top+=8; title.bottom=title.top+20;
+        RECT value=title; value.top+=24; value.bottom+=24;
+        SetTextColor(draw->hDC,UI_TEXT); DrawTextW(draw->hDC,shareKeyTitle(),-1,&title,DT_SINGLELINE|DT_VCENTER);
+        SetTextColor(draw->hDC,share.recordingHotkey ? UI_ACCENT : UI_MUTED);
+        DrawTextW(draw->hDC,share.recordingHotkey ? shareKeyPrompt() : shortcut,-1,&value,DT_SINGLELINE|DT_VCENTER);
     } else {
         int action = menuRecordingAction(id);
         WCHAR shortcut[128];
@@ -163,6 +183,7 @@ static void finishTrayMenu(UINT command) {
     activeTrayMenu->done = true;
     cancelTrayMenuHover(activeTrayMenu);
     recordingAction = HOTKEY_ACTION_NONE;
+    if (InputShare_isRecordingHotkey(appContext->inputShare)) InputShare_recordHotkey(appContext->inputShare,FALSE);
     alphaDragging = false;
 }
 
@@ -171,6 +192,7 @@ static void closeTrayMenuChildren(TrayMenuState* state, int level) {
     while (state->count > level + 1) {
         HWND window = state->popups[--state->count].window;
         if (inlineEditorWindow == window) {
+            if (InputShare_isRecordingHotkey(appContext->inputShare)) InputShare_recordHotkey(appContext->inputShare,FALSE);
             inlineEditorWindow = NULL;
             recordingAction = HOTKEY_ACTION_NONE;
             alphaDragging = false;
@@ -189,7 +211,7 @@ static void measureTrayMenuRow(MENUITEMINFOW* info, HDC dc, int* width, int* hei
     *height = item && item->separator ? 11 : 32;
     *width = size.cx + 80;
     if (isAlphaPanel(info->wID)) { *width = 188; *height = 240; }
-    if (menuRecordingAction(info->wID)) { *width = 328; *height = 64; }
+    if (isShortcutPanel(info->wID)) { *width = info->wID == ID_PANEL_SHARE_KEY ? 390 : 328; *height = 64; }
 }
 
 static int trayMenuBranchWidth(HMENU menu, HDC dc, int depth) {
@@ -263,7 +285,7 @@ static boolean openTrayMenuPopup(TrayMenuState* state, HMENU menu, int level, PO
         level ? state->popups[0].window : state->owner, NULL, GetModuleHandle(NULL), popup);
     if (!popup->window) return false;
     state->count = level + 1;
-    if (isAlphaPanel(popup->items[0].wID) || menuRecordingAction(popup->items[0].wID))
+    if (isAlphaPanel(popup->items[0].wID) || isShortcutPanel(popup->items[0].wID))
         inlineEditorWindow = popup->window;
     appContext->transparency.apply(&appContext->transparency, popup->window, getCurrentAlpha(appContext));
     ShowWindow(popup->window, level ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
@@ -362,7 +384,7 @@ static void trayMenuPointer(TrayMenuState* state, UINT message, POINT point) {
         alphaDragging = true;
         changeMenuAlpha(popup, index, point);
     } else if (message == WM_LBUTTONUP || message == WM_RBUTTONUP) {
-        if (menuRecordingAction(id)) startMenuRecording(popup->window, id);
+        if (isShortcutPanel(id)) startMenuRecording(popup->window, id);
         else if (!isAlphaPanel(id) && !popup->items[index].hSubMenu) finishTrayMenu(id);
     }
 }
@@ -372,12 +394,13 @@ static void trayMenuKey(TrayMenuState* state, UINT key) {
     state->haveLastPointer = false;
     TrayMenuPopup* popup = &state->popups[state->keyboardLevel];
     if (key == VK_ESCAPE) {
-        if (recordingAction) { recordingAction = HOTKEY_ACTION_NONE; repaintTrayMenu(); }
+        if (InputShare_isRecordingHotkey(appContext->inputShare)) { InputShare_recordHotkey(appContext->inputShare,FALSE); repaintTrayMenu(); }
+        else if (recordingAction) { recordingAction = HOTKEY_ACTION_NONE; repaintTrayMenu(); }
         else if (state->count > 1) closeTrayMenuChildren(state, state->count - 2);
         else finishTrayMenu(0);
         return;
     }
-    if (recordingAction) return;
+    if (recordingAction || InputShare_isRecordingHotkey(appContext->inputShare)) return;
     if (isAlphaPanel(popup->items[0].wID) && (key == VK_UP || key == VK_DOWN || key == VK_HOME || key == VK_END)) {
         UINT id = popup->items[0].wID;
         int alpha = currentPanelAlpha(id);
@@ -401,7 +424,7 @@ static void trayMenuKey(TrayMenuState* state, UINT key) {
             for (int i = 0; i < child->count; i++)
                 if (trayMenuRowEnabled(child, i)) { selectTrayMenuRow(child, i, false); break; }
         } else if (key != VK_RIGHT) {
-            if (menuRecordingAction(item->wID)) startMenuRecording(popup->window, item->wID);
+            if (isShortcutPanel(item->wID)) startMenuRecording(popup->window, item->wID);
             else if (!isAlphaPanel(item->wID)) finishTrayMenu(item->wID);
         }
     }
@@ -430,7 +453,7 @@ static LRESULT CALLBACK trayMenuProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
                 draw.itemState = i == popup->selected ? ODS_SELECTED : 0;
                 if (popup->items[i].fState & (MFS_DISABLED | MFS_GRAYED)) draw.itemState |= ODS_DISABLED;
                 UINT id = popup->items[i].wID;
-                if (isAlphaPanel(id) || menuRecordingAction(id)) drawEditableMenuRow(&draw, id);
+                if (isAlphaPanel(id) || isShortcutPanel(id)) drawEditableMenuRow(&draw, id);
                 else if (popup->items[i].dwItemData) {
                     int direction = popup->openDirection;
                     if (i == popup->selected && state->count > popup->level + 1)

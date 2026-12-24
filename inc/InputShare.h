@@ -12,12 +12,15 @@ typedef enum {
 typedef enum {
     SHARE_OK, SHARE_NAME_INVALID, SHARE_SELF, SHARE_NOT_LOCAL,
     SHARE_NETWORK_ERROR, SHARE_IDENTITY_ERROR, SHARE_IDENTITY_CHANGED,
-    SHARE_DENIED, SHARE_TIMEOUT, SHARE_PROTOCOL_ERROR, SHARE_QUEUE_FULL
+    SHARE_DENIED, SHARE_TIMEOUT, SHARE_PROTOCOL_ERROR, SHARE_QUEUE_FULL, SHARE_INPUT_ERROR
 } InputShareError;
 typedef struct {
     InputShareStatus status;
     InputShareError error;
     BOOL enabled, controlling, receiving, pendingApproval, peerOnLeft, edgeSwitching;
+    BOOL recordingHotkey;
+    DWORD hotkeyModifiers;
+    UINT hotkeyKey;
     WCHAR localName[INPUT_SHARE_NAME], peerName[INPUT_SHARE_NAME];
     WCHAR pendingName[INPUT_SHARE_NAME], pendingAddress[64];
 } InputShareSnapshot;
@@ -30,7 +33,12 @@ BOOL InputShare_connect(InputShare* self, const WCHAR* computer);
 void InputShare_disconnect(InputShare* self);
 void InputShare_return(InputShare* self);
 void InputShare_setEdgeSwitching(InputShare* self, BOOL enabled);
-void InputShare_observeMouse(InputShare* self, WPARAM message, const MSLLHOOKSTRUCT* mouse);
+void InputShare_rawInput(InputShare* self, HRAWINPUT input);
+void InputShare_recordHotkey(InputShare* self, BOOL recording);
+BOOL InputShare_isRecordingHotkey(InputShare* self);
+BOOL InputShare_capturesKey(InputShare* self, UINT key);
+BOOL InputShare_setHotkey(InputShare* self, DWORD modifiers, UINT key);
+void InputShare_flushSettings(InputShare* self);
 void InputShare_approve(InputShare* self, BOOL allow);
 void InputShare_position(InputShare* self, BOOL peerOnLeft);
 void InputShare_forget(InputShare* self);

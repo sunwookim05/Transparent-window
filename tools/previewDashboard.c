@@ -11,11 +11,24 @@ static WCHAR previewShareRoot[256];
 #define PREVIEW_CLASS L"SystemTransparency.Dashboard.Preview.Owner"
 #define WM_PREVIEW_PAGE (WM_APP+110)
 #define WM_PREVIEW_LANGUAGE (WM_APP+111)
+#define WM_PREVIEW_SHORTCUTS (WM_APP+112)
+#define WM_PREVIEW_RECORD (WM_APP+113)
 static App previewApp;
 static void previewSave(Settings* settings) { (void)settings; }
 static void previewWindows(App* app) { (void)app; }
 static LRESULT CALLBACK previewProc(HWND window,UINT message,WPARAM w,LPARAM l) {
-    if (message == WM_PREVIEW_PAGE) { showDashboard(&previewApp,(int)w); ShowWindow(dashboard.window,SW_SHOW); return 0; }
+    if (message == WM_PREVIEW_PAGE) { if (activeTrayMenu) finishTrayMenu(0); showDashboard(&previewApp,(int)w); ShowWindow(dashboard.window,SW_SHOW); return 0; }
+    if (message == WM_PREVIEW_SHORTCUTS) {
+        TransparencyPreset previous=previewApp.settings.preset; previewApp.settings.preset=PRESET_SOLID;
+        HMENU keys=CreatePopupMenu(); resetMenuItems();
+        appendDarkMenu(keys,MF_STRING,ID_PANEL_APPLY,tr(STR_HOTKEY_APPLY),false,false);
+        appendDarkMenu(keys,MF_STRING,ID_PANEL_RESTORE,tr(STR_HOTKEY_RESTORE),false,false);
+        appendDarkMenu(keys,MF_STRING,ID_PANEL_ADJUST,tr(STR_HOTKEY_ADJUST),false,false);
+        appendDarkMenu(keys,MF_STRING,ID_PANEL_SHARE_KEY,shareKeyTitle(),false,false);
+        trackTrayContextMenu(keys,(POINT){800,500},window); DestroyMenu(keys);
+        previewApp.settings.preset=previous; return 0;
+    }
+    if (message == WM_PREVIEW_RECORD && activeTrayMenu) { startMenuRecording(activeTrayMenu->popups[0].window,ID_PANEL_SHARE_KEY); return 0; }
     if (message == WM_PREVIEW_LANGUAGE) { previewApp.settings.language=w ? LANGUAGE_KOREAN : LANGUAGE_ENGLISH; dashRebuildLabels(); return 0; }
     if (message == WM_CLOSE || (message == WM_TIMER && w == 999)) { PostQuitMessage(0); return 0; }
     return trayWindowProc(window,message,w,l);
@@ -26,6 +39,8 @@ int main(int argc,char** argv) {
         if (!strcmp(argv[1],"--page") && argc > 2) SendMessageW(owner,WM_PREVIEW_PAGE,atoi(argv[2]),0);
         if (!strcmp(argv[1],"--language") && argc > 2) SendMessageW(owner,WM_PREVIEW_LANGUAGE,!strcmp(argv[2],"ko"),0);
         if (!strcmp(argv[1],"--close")) PostMessageW(owner,WM_CLOSE,0,0);
+        if (!strcmp(argv[1],"--shortcuts")) PostMessageW(owner,WM_PREVIEW_SHORTCUTS,0,0);
+        if (!strcmp(argv[1],"--record-shortcut")) SendMessageW(owner,WM_PREVIEW_RECORD,0,0);
         return 0;
     }
     swprintf(previewShareRoot,256,L"Software\\SystemTransparency.Preview\\InputShare-%lu",GetCurrentProcessId());

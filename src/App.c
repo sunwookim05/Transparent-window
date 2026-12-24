@@ -31,6 +31,9 @@
 #define ID_PANEL_RESTORE 1402
 #define ID_PANEL_ADJUST 1403
 #define ID_PANEL_SHELL_ALPHA 1404
+#define ID_PANEL_SHARE_KEY 1420
+#define ID_SHARE_EDGES 1421
+#define ID_SHARE_DASHBOARD 1422
 
 #define ID_SETTING_EXPLORER  10
 #define ID_SETTING_STARTUP   11
@@ -161,6 +164,7 @@ static void appendDarkSeparator(HMENU menu) {
 #include "AppDialogs.inc"
 #include "AppActions.inc"
 #include "AppWindows.inc"
+#include "ShareHotkeyUi.inc"
 
 static DWORD getCurrentModifiers(App* self);
 #include "TrayMenu.inc"
@@ -177,11 +181,17 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
     if (!self)
         return DefWindowProc(hwnd, msg, w, l);
 
+    if (msg == WM_INPUT) {
+        InputShare_rawInput(self->inputShare,(HRAWINPUT)l);
+        return DefWindowProc(hwnd,msg,w,l);
+    }
     if (msg == WM_DASHBOARD_OPEN) { showDashboard(self,(int)w); return 0; }
     if (msg == WM_SHARE_CHANGED) {
+        InputShare_flushSettings(self->inputShare);
         InputShareSnapshot share; InputShare_snapshot(self->inputShare,&share);
         if (share.pendingApproval) showDashboard(self,1);
         else refreshDashboard();
+        repaintTrayMenu();
         return 0;
     }
     if (msg == WM_TRAY && isTrayDashboard(self,l)) {
@@ -297,6 +307,7 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         appendDarkMenu(keysEditor, MF_STRING, ID_PANEL_APPLY, tr(STR_HOTKEY_APPLY), false, false);
         appendDarkMenu(keysEditor, MF_STRING, ID_PANEL_RESTORE, tr(STR_HOTKEY_RESTORE), false, false);
         appendDarkMenu(keysEditor, MF_STRING, ID_PANEL_ADJUST, tr(STR_HOTKEY_ADJUST), false, false);
+        appendDarkMenu(keysEditor, MF_STRING, ID_PANEL_SHARE_KEY, shareKeyTitle(), false, false);
         appendDarkMenu(root, MF_STRING | MF_DISABLED, 0, tr(STR_APP_NAME), false, false);
         appendDarkMenu(root, MF_STRING | MF_DISABLED, 0, tr(STR_LICENSE), false, false);
         appendDarkSeparator(root);
@@ -324,6 +335,9 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
             appendShellAreaMenu(self, shell, (ShellArea)i, &menuInfo);
         appendDarkMenu(setting, MF_POPUP, (UINT_PTR)shell, tr(STR_SHELL), false, true);
         appendDarkMenu(setting, MF_STRING, ID_DASHBOARD, dashText(L"대시보드 열기",L"Open Dashboard"), false, false);
+        InputShareSnapshot sharing; InputShare_snapshot(self->inputShare,&sharing);
+        appendDarkMenu(setting, MF_STRING, ID_SHARE_EDGES, dashText(L"화면 경계 넘김",L"Screen-edge switching"), sharing.edgeSwitching, false);
+        appendDarkMenu(setting, MF_STRING, ID_SHARE_DASHBOARD, dashText(L"PC 공유 설정",L"PC sharing settings"), false, false);
         appendDarkSeparator(setting);
         appendDarkMenu(setting, MF_STRING, ID_SETTING_UNINSTALL, tr(STR_UNINSTALL), false, false);
         appendDarkMenu(root, MF_POPUP, (UINT_PTR)setting, tr(STR_SETTING), false, true);
@@ -358,6 +372,11 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
             setShellAlpha(self, (ShellArea)((cmd - ID_SHELL_PRESET_BASE) / ID_SHELL_PRESET_STRIDE), shellPresetAlpha(cmd));
         }
         switch (cmd) {
+            case ID_SHARE_EDGES: {
+                InputShareSnapshot share; InputShare_snapshot(self->inputShare,&share);
+                InputShare_setEdgeSwitching(self->inputShare,!share.edgeSwitching); break;
+            }
+            case ID_SHARE_DASHBOARD: showDashboard(self,1); break;
             case ID_DASHBOARD:
                 showDashboard(self,0);
                 break;

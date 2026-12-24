@@ -33,7 +33,7 @@ static LRESULT CALLBACK keyboardHook(int code, WPARAM w, LPARAM l) {
         return CallNextHookEx(null, code, w, l);
 
     KBDLLHOOKSTRUCT* k = (KBDLLHOOKSTRUCT*)l;
-    if (!recordingAction && !activeTrayMenu && InputShare_keyboard(self->inputShare,w,k)) return 1;
+    if (!recordingAction && (!activeTrayMenu || InputShare_capturesKey(self->inputShare,(UINT)k->vkCode)) && InputShare_keyboard(self->inputShare,w,k)) return 1;
 
     const boolean down = (w == WM_KEYDOWN || w == WM_SYSKEYDOWN);
     const boolean up   = (w == WM_KEYUP   || w == WM_SYSKEYUP);
@@ -124,7 +124,6 @@ static LRESULT CALLBACK mouseHook(int code, WPARAM w, LPARAM l) {
     if (!self || code != HC_ACTION || self->shuttingDown)
         return CallNextHookEx(null, code, w, l);
 
-    InputShare_observeMouse(self->inputShare,w,(MSLLHOOKSTRUCT*)l);
     if (!recordingAction && !activeTrayMenu && InputShare_mouse(self->inputShare,w,(MSLLHOOKSTRUCT*)l)) return 1;
 
     if (w == WM_MBUTTONUP && recordingMiddlePressed) {
@@ -135,6 +134,8 @@ static LRESULT CALLBACK mouseHook(int code, WPARAM w, LPARAM l) {
     // perform an action; avoid keyboard sampling and window lookup otherwise.
     if (w != WM_MBUTTONDOWN && w != WM_MOUSEWHEEL)
         return CallNextHookEx(null, code, w, l);
+
+    if (InputShare_isRecordingHotkey(self->inputShare)) return CallNextHookEx(null,code,w,l);
 
     DWORD modifiers = getCurrentModifiers(self);
 

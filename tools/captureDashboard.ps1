@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = 'docs/images/1.2.0')
+param([string]$OutputDirectory = 'docs/images/1.2.2')
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 Add-Type -AssemblyName System.Drawing
@@ -16,19 +16,43 @@ public static class DashboardCapture {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int command);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr h,IntPtr rect,IntPtr region,uint flags);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h,uint attribute,out Rectangle rect,int size);
     [StructLayout(LayoutKind.Sequential)] public struct Rectangle { public int Left,Top,Right,Bottom; }
-    public static IntPtr FindDashboard(uint process) {
+    public static IntPtr FindSurface(uint process,string className) {
         IntPtr found=IntPtr.Zero;
         EnumWindows((h,l)=>{
             uint pid; GetWindowThreadProcessId(h,out pid);
             StringBuilder name=new StringBuilder(128); GetClassName(h,name,128);
-            if (pid==process && name.ToString()=="SystemTransparency.Dashboard") { found=h; return false; }
+            if (pid==process && name.ToString()==className) { found=h; return false; }
             return true;
         },IntPtr.Zero);
         return found;
     }
 }
 '@
+function Save-NativeCapture([IntPtr]$Handle,[string]$Path,[switch]$FromScreen) {
+    [DashboardCapture]::RedrawWindow($Handle,[IntPtr]::Zero,[IntPtr]::Zero,0x185) | Out-Null
+    Start-Sleep -Milliseconds 120
+    $rect = New-Object DashboardCapture+Rectangle
+    [DashboardCapture]::GetWindowRect($Handle,[ref]$rect) | Out-Null
+    if ($FromScreen) {
+        $frame = New-Object DashboardCapture+Rectangle
+        if ([DashboardCapture]::DwmGetWindowAttribute($Handle,9,[ref]$frame,16) -eq 0) { $rect=$frame }
+    }
+    $bitmap = New-Object System.Drawing.Bitmap(($rect.Right-$rect.Left),($rect.Bottom-$rect.Top))
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    try {
+        if ($FromScreen) { $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size) }
+        else {
+            $dc = $graphics.GetHdc()
+            try {
+                if (![DashboardCapture]::PrintWindow($Handle,$dc,2)) { throw 'Native UI capture failed.' }
+            } finally { $graphics.ReleaseHdc($dc) }
+        }
+        $bitmap.Save($Path,[System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
 $helper = $null
 $originalWindow = [DashboardCapture]::GetForegroundWindow()
 try {
@@ -47,7 +71,7 @@ try {
     [DashboardCapture]::ShowWindow($originalWindow,6) | Out-Null
     $helper = Start-Process ./build/previewDashboard.exe -WindowStyle Hidden -PassThru
     Start-Sleep -Milliseconds 1200
-    $window = [DashboardCapture]::FindDashboard($helper.Id)
+    $window = [DashboardCapture]::FindSurface($helper.Id,'SystemTransparency.Dashboard')
     if (!$window) { throw 'Dashboard preview unavailable.' }
     [DashboardCapture]::ShowWindow($window,5) | Out-Null
     [DashboardCapture]::SetForegroundWindow($window) | Out-Null
@@ -56,21 +80,21 @@ try {
         foreach ($page in @(0,1)) {
             & ./build/previewDashboard.exe --page $page
             Start-Sleep -Milliseconds 400
-            $rect = New-Object DashboardCapture+Rectangle
-            [DashboardCapture]::GetWindowRect($window,[ref]$rect) | Out-Null
-            $bitmap = New-Object System.Drawing.Bitmap(($rect.Right-$rect.Left),($rect.Bottom-$rect.Top))
-            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-            try {
-                $dc = $graphics.GetHdc()
-                try {
-                    if (![DashboardCapture]::PrintWindow($window,$dc,2)) { throw 'Native dashboard capture failed.' }
-                } finally { $graphics.ReleaseHdc($dc) }
-                $name = if ($page) { "pc-sharing-$language.png" } else { "dashboard-$language.png" }
-                $bitmap.Save((Join-Path $destination $name),[System.Drawing.Imaging.ImageFormat]::Png)
-            } finally { $graphics.Dispose(); $bitmap.Dispose() }
+            $name = if ($page) { "pc-sharing-$language.png" } else { "dashboard-$language.png" }
+            Save-NativeCapture $window (Join-Path $destination $name) -FromScreen
         }
+        & ./build/previewDashboard.exe --shortcuts
+        Start-Sleep -Milliseconds 400
+        $popup = [DashboardCapture]::FindSurface($helper.Id,'TransparencyContextSurface')
+        if (!$popup) { throw 'Shortcut menu preview unavailable.' }
+        Save-NativeCapture $popup (Join-Path $destination "shortcut-menu-$language.png") -FromScreen
+        & ./build/previewDashboard.exe --record-shortcut
+        Start-Sleep -Milliseconds 200
+        Save-NativeCapture $popup (Join-Path $destination "shortcut-recording-$language.png") -FromScreen
+        & ./build/previewDashboard.exe --page 1
+        Start-Sleep -Milliseconds 150
     }
-    Write-Output "Captured four production dashboard views in $destination"
+    Write-Output "Captured eight production dashboard/shortcut views in $destination"
 } finally {
     if ($helper -and !$helper.HasExited) { & ./build/previewDashboard.exe --close; $helper.WaitForExit(5000) | Out-Null }
     [DashboardCapture]::ShowWindow($originalWindow,9) | Out-Null
