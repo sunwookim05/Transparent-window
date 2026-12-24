@@ -15,7 +15,6 @@
 #define SHELL_XAML_TASKBAR_BUILD 22621
 #define SHELL_XAML_BUILD 22000
 
-typedef enum { SHELL_TASKBAR, SHELL_START, SHELL_NOTIFICATIONS, SHELL_AREA_COUNT } ShellArea;
 
 typedef HRESULT (WINAPI* InitializeXamlDiagnosticsExProc)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, CLSID, LPCWSTR);
 
@@ -25,7 +24,7 @@ typedef struct {
     ShellArea area;
     DWORD processId;
     HWND control;
-    int sentLevel;
+    int sentLevels[SHELL_AREA_COUNT];
     ULONGLONG nextAttach;
     int attempts;
 } ShellHost;
@@ -46,11 +45,21 @@ static const ShellHost shellHostList[] = {
     {.executable = null, .area = SHELL_TASKBAR}, // Last: left out on Windows 10.
 };
 
-static const WCHAR* const shellAreaNames[SHELL_AREA_COUNT] = {
-    SHELL_AREA_TASKBAR, SHELL_AREA_START, SHELL_AREA_NOTIFICATIONS
+static volatile LONG shellLevels[SHELL_AREA_COUNT] = {
+    SHELL_LEVEL_OFF, SHELL_LEVEL_OFF, SHELL_LEVEL_OFF,
+    SHELL_LEVEL_OFF, SHELL_LEVEL_OFF, SHELL_LEVEL_OFF
 };
 
-static volatile LONG shellLevels[SHELL_AREA_COUNT] = {SHELL_LEVEL_OFF, SHELL_LEVEL_OFF, SHELL_LEVEL_OFF};
+static boolean hostUsesArea(const ShellHost* host, ShellArea area) {
+    return !wcscmp(shellAreaGroup(host->area), shellAreaGroup(area));
+}
+
+static boolean hostEnabled(const ShellHost* host) {
+    for (int i = 0; i < SHELL_AREA_COUNT; i++)
+        if (hostUsesArea(host, (ShellArea)i) && shellLevels[i] != SHELL_LEVEL_OFF) return true;
+    return false;
+}
+
 static volatile LONG shellStopping = false;
 static volatile LONG shellUnattached = false;
 static HANDLE shellWake = null;
@@ -69,7 +78,8 @@ static DWORD windowsBuild(void) {
 }
 
 static boolean shellAreaSupported(ShellArea area) {
-    return area == SHELL_TASKBAR || windowsBuild() >= SHELL_XAML_BUILD;
+    return area == SHELL_TASKBAR || windowsBuild() >=
+        (area == SHELL_TRAY ? SHELL_XAML_TASKBAR_BUILD : SHELL_XAML_BUILD);
 }
 
 static boolean getShellTapFolder(WCHAR* out, size_t count) {
@@ -213,7 +223,7 @@ static void attachShellHost(ShellHost* host, InitializeXamlDiagnosticsExProc att
         WCHAR endpoint[40];
         ULONGLONG begin = GetTickCount64();
         swprintf(endpoint, 40, L"VisualDiagConnection%d", i);
-        HRESULT result = attach(endpoint, host->processId, L"", dll, CLSID_ShellTap, shellAreaNames[host->area]);
+        HRESULT result = attach(endpoint, host->processId, L"", dll, CLSID_ShellTap, shellAreaGroup(host->area));
         if (SUCCEEDED(result)) {
             // The DLL starts asynchronously.
             for (int wait = 0; wait < 50 && !(host->control = findShellControl(host->processId)); wait++) Sleep(20);
@@ -264,7 +274,7 @@ static boolean updateShellHosts(ShellHosts* hosts, HWND owner, InitializeXamlDia
             host->processId = 0;
             hosts->quietScans = 0;
         }
-        if (host->control || shellLevels[host->area] == SHELL_LEVEL_OFF) continue;
+        if (host->control || !hostEnabled(host)) continue;
         if (host->processId && isProcessSuspended(host->processId)) continue;
         search = true;
         // Identify a process again before attaching: its ID may have been reused.
@@ -277,8 +287,8 @@ static boolean updateShellHosts(ShellHosts* hosts, HWND owner, InitializeXamlDia
     for (int i = 0; i < hosts->count; i++) {
         ShellHost* host = &hosts->items[i];
         if (!host->control) {
-            if (shellLevels[host->area] == SHELL_LEVEL_OFF) continue;
-            host->sentLevel = SHELL_LEVEL_UNKNOWN;
+            if (!hostEnabled(host)) continue;
+            for (int j = 0; j < SHELL_AREA_COUNT; j++) host->sentLevels[j] = SHELL_LEVEL_UNKNOWN;
             if (host->processId && !(host->control = findShellControl(host->processId)) &&
                 GetTickCount64() >= host->nextAttach && !isProcessSuspended(host->processId)) {
                 attachShellHost(host, attach);
@@ -288,9 +298,13 @@ static boolean updateShellHosts(ShellHosts* hosts, HWND owner, InitializeXamlDia
             if (!host->control) { unattached = true; continue; }
         }
         // Only changes are sent: messages to a suspended process would pile up.
-        int level = shellLevels[host->area];
-        if (level != host->sentLevel && PostMessageW(host->control, WM_SHELL_TAP_LEVEL, (WPARAM)(LONG_PTR)level, (LPARAM)owner))
-            host->sentLevel = level;
+        for (int j = 0; j < SHELL_AREA_COUNT; j++) {
+            if (!hostUsesArea(host, (ShellArea)j)) continue;
+            int level = shellLevels[j];
+            if (level != host->sentLevels[j] && PostMessageW(host->control,
+                    WM_SHELL_TAP_LEVEL + j, (WPARAM)(LONG_PTR)level, (LPARAM)owner))
+                host->sentLevels[j] = level;
+        }
     }
     return unattached;
 }
@@ -325,8 +339,33 @@ static DWORD WINAPI shellWorker(LPVOID owner) {
 }
 
 static boolean* shellAreaSetting(App* self, ShellArea area) {
-    return area == SHELL_TASKBAR ? &self->settings.taskbarTransparency :
-        area == SHELL_START ? &self->settings.startTransparency : &self->settings.notificationTransparency;
+    switch (area) {
+        case SHELL_TASKBAR: return &self->settings.taskbarTransparency;
+        case SHELL_START: return &self->settings.startTransparency;
+        case SHELL_NOTIFICATIONS: return &self->settings.notificationTransparency;
+        case SHELL_TRAY: return &self->settings.trayTransparency;
+        case SHELL_QUICK_SETTINGS: return &self->settings.quickSettingsTransparency;
+        case SHELL_MEDIA: return &self->settings.mediaTransparency;
+        default: return NULL;
+    }
+}
+
+static BYTE* shellAreaAlpha(App* self, ShellArea area) {
+    switch (area) {
+        case SHELL_TASKBAR: return &self->settings.taskbarAlpha;
+        case SHELL_START: return &self->settings.startAlpha;
+        case SHELL_NOTIFICATIONS: return &self->settings.notificationAlpha;
+        case SHELL_TRAY: return &self->settings.trayAlpha;
+        case SHELL_QUICK_SETTINGS: return &self->settings.quickSettingsAlpha;
+        case SHELL_MEDIA: return &self->settings.mediaAlpha;
+        default: return NULL;
+    }
+}
+
+static StringId shellAreaLabel(ShellArea area) {
+    static const StringId labels[] = {STR_SHELL_TASKBAR, STR_SHELL_START,
+        STR_SHELL_NOTIFICATIONS, STR_SHELL_TRAY, STR_SHELL_QUICK_SETTINGS, STR_SHELL_MEDIA};
+    return labels[area];
 }
 
 static boolean shellEnabled(App* self) {
@@ -338,7 +377,7 @@ static boolean shellEnabled(App* self) {
 /* Publishes the current settings to the worker, starting it on first use. */
 static void refreshShell(App* self) {
     for (int i = 0; i < SHELL_AREA_COUNT; i++)
-        InterlockedExchange(&shellLevels[i], *shellAreaSetting(self, (ShellArea)i) ? self->settings.shellAlpha : SHELL_LEVEL_OFF);
+        InterlockedExchange(&shellLevels[i], *shellAreaSetting(self, (ShellArea)i) && shellAreaSupported((ShellArea)i) ? *shellAreaAlpha(self, (ShellArea)i) : SHELL_LEVEL_OFF);
     if (!shellThread && shellEnabled(self)) {
         if (!shellWake) shellWake = CreateEventW(null, false, false, null);
         if (shellWake) shellThread = CreateThread(null, 0, shellWorker, self->trayWindow, 0, null);
@@ -368,42 +407,56 @@ static void CALLBACK foregroundCallback(HWINEVENTHOOK hook, DWORD event, HWND hw
 }
 
 static void toggleShellArea(App* self, ShellArea area) {
+    if (!shellAreaSupported(area)) return;
     boolean* setting = shellAreaSetting(self, area);
     *setting = !*setting;
     self->settings.save(&self->settings);
     refreshShell(self);
 }
 
-static void setShellAlpha(App* self, int value) {
+static void setShellAlpha(App* self, ShellArea area, int value) {
+    if (!shellAreaSupported(area)) return;
     BYTE alpha = (BYTE)max(0, min(255, value));
-    // Choosing a level while everything is off would visibly do nothing.
-    boolean enable = !shellEnabled(self);
-    if (!enable && self->settings.shellAlpha == alpha) return;
-    for (int i = 0; enable && i < SHELL_AREA_COUNT; i++)
-        if (shellAreaSupported((ShellArea)i)) *shellAreaSetting(self, (ShellArea)i) = true;
-    self->settings.shellAlpha = alpha;
+    if (*shellAreaSetting(self, area) && *shellAreaAlpha(self, area) == alpha) return;
+    *shellAreaSetting(self, area) = true;
+    *shellAreaAlpha(self, area) = alpha;
     self->settings.save(&self->settings);
     refreshShell(self);
 }
 
+/* Each area owns a disjoint command range and its own slider ID. */
 static int shellPresetAlpha(UINT id) {
-    switch (id) {
-        case ID_SHELL_CLEAR: return 0;
-        case ID_SHELL_GHOST: return 80;
-        case ID_SHELL_GLASS: return 150;
-        case ID_SHELL_SOFT: return 200;
-        case ID_SHELL_SOLID: return 255;
-    }
-    return -1;
+    static const int values[] = {0, 80, 150, 200, 255};
+    if (id < ID_SHELL_PRESET_BASE || id >= ID_SHELL_PRESET_BASE + SHELL_AREA_COUNT * ID_SHELL_PRESET_STRIDE) return -1;
+    UINT preset = (id - ID_SHELL_PRESET_BASE) % ID_SHELL_PRESET_STRIDE;
+    return preset < sizeof(values) / sizeof(values[0]) ? values[preset] : -1;
 }
 
-/* ID_PANEL_SHELL_ALPHA stands for a level that matches none of the presets. */
 static boolean shellItemChecked(App* self, UINT id) {
-    if (id >= ID_SHELL_TASKBAR && id <= ID_SHELL_NOTIFICATIONS)
+    if (id >= ID_SHELL_TASKBAR && id < ID_SHELL_TASKBAR + SHELL_AREA_COUNT)
         return *shellAreaSetting(self, (ShellArea)(id - ID_SHELL_TASKBAR));
-    if (!shellEnabled(self)) return false;
-    if (id != ID_PANEL_SHELL_ALPHA) return shellPresetAlpha(id) == self->settings.shellAlpha;
-    for (UINT preset = ID_SHELL_CLEAR; preset <= ID_SHELL_SOLID; preset++)
-        if (shellPresetAlpha(preset) == self->settings.shellAlpha) return false;
-    return true;
+    boolean panel = id >= ID_PANEL_SHELL_ALPHA && id < ID_PANEL_SHELL_ALPHA + SHELL_AREA_COUNT;
+    if (!panel && shellPresetAlpha(id) < 0) return false;
+    ShellArea area = (ShellArea)(panel ? id - ID_PANEL_SHELL_ALPHA : (id - ID_SHELL_PRESET_BASE) / ID_SHELL_PRESET_STRIDE);
+    if (!*shellAreaSetting(self, area)) return false;
+    BYTE alpha = *shellAreaAlpha(self, area);
+    if (!panel) return shellPresetAlpha(id) == alpha;
+    return alpha != 0 && alpha != 80 && alpha != 150 && alpha != 200 && alpha != 255;
+}
+
+static void appendShellAreaMenu(App* self, HMENU shell, ShellArea area, MENUINFO* info) {
+    HMENU menu = CreatePopupMenu(), slider = CreatePopupMenu();
+    SetMenuInfo(menu, info); SetMenuInfo(slider, info);
+    appendDarkMenu(menu, MF_STRING, ID_SHELL_TASKBAR + area, tr(STR_SHELL_ENABLED), *shellAreaSetting(self, area), false);
+    appendDarkSeparator(menu);
+    static const StringId labels[] = {STR_SHELL_CLEAR, STR_PRESET_GHOST, STR_PRESET_GLASS, STR_PRESET_SOFT, STR_PRESET_SOLID};
+    for (UINT i = 0; i < sizeof(labels) / sizeof(labels[0]); i++) {
+        UINT id = ID_SHELL_PRESET_BASE + area * ID_SHELL_PRESET_STRIDE + i;
+        appendDarkMenu(menu, MF_STRING, id, tr(labels[i]), shellItemChecked(self, id), false);
+    }
+    UINT panel = ID_PANEL_SHELL_ALPHA + area;
+    appendDarkMenu(slider, MF_STRING, panel, L"", false, false);
+    appendDarkMenu(menu, MF_POPUP, (UINT_PTR)slider, tr(STR_CUSTOM_ALPHA), shellItemChecked(self, panel), true);
+    appendDarkMenu(shell, MF_POPUP | (shellAreaSupported(area) ? 0 : MF_DISABLED),
+        (UINT_PTR)menu, tr(shellAreaLabel(area)), *shellAreaSetting(self, area), true);
 }

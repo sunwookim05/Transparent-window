@@ -36,11 +36,13 @@ C와 Win32 API로 작성되었습니다. 앱은 단일 실행 파일로 배포�
   - 드래그 가능한 슬라이더
   - 실시간 알파 값(60–255) 표시와 즉시 저장
   - 활성화된 탐색기·팝업 투명화 대상에 실시간 적용.
-- Windows 11의 작업표시줄, 시작 메뉴, 알림 센터 투명화:
-  - 0(완전 투명)부터 255까지 세 영역이 함께 쓰는 불투명도 하나. 창 프리셋과는 별개
-  - 배경만 투명해지고 아이콘과 글자는 그대로 유지
-  - 검색, 달력, 빠른 설정, 알림 배너에도 함께 적용
-  - 영역별로 켜고 끄기.
+- Windows 11의 여섯 시스템 영역을 각각 투명화:
+  - 작업표시줄, 숨겨진 트레이 아이콘, 시작 메뉴·검색, 알림 센터·달력, 빠른 설정, 미디어 카드
+  - 각 영역의 켜기·끄기, 프리셋, 0–255 슬라이더를 별도로 저장
+  - 선택한 영역만 켜지며 다른 영역의 설정은 유지
+  - 배경·테두리만 투명해지고 아이콘·글자·앨범 이미지·재생 버튼은 유지
+  - 완전 투명에서는 대상의 XAML 그림자도 제거
+  - 기존 공통 불투명도와 스위치는 새 설정으로 자동 이전.
 - 단축키 하위 메뉴 안의 조합 텍스트를 클릭해 기록.
 - 정상 종료 시 변경한 창의 원래 투명도와 layered 스타일 복원.
 - 트레이 설정 메뉴의 어두운 제거 확인 다이얼로그.
@@ -80,10 +82,44 @@ C와 Win32 API로 작성되었습니다. 앱은 단일 실행 파일로 배포�
 - `설정 > 언어`: 시스템 기본값, English, 한국어 중 선택합니다.
 - `설정 > 프리셋`: 자동 모드와 프리셋 적용 단축키에서 사용할 투명도 수준을 선택합니다.
 - `설정 > 프리셋 > 사용자 지정 투명도`: 60부터 255까지 사용자 지정 불투명도 값을 선택합니다.
-- `설정 > 작업표시줄 / 시작 / 알림 센터`: 영역마다 켜거나 끄고, 함께 쓸 불투명도를 고릅니다. `완전 투명`(0), `희미하게`(80), `유리`(150), `부드럽게`(200), `불투명`(255) 중에서 고르거나 `사용자 지정 투명도`에서 0부터 255까지 정합니다. 세 영역이 모두 꺼진 상태에서 불투명도를 고르면 모두 켜집니다.
+- `설정 > 시스템 배경 투명도 > [영역]`: **작업표시줄**, **숨겨진 트레이 아이콘**, **시작 메뉴 / 검색**, **알림 센터 / 달력**, **빠른 설정**, **미디어 카드**를 각각 설정합니다. 각 메뉴의 **투명화 사용**으로 켜고 끄거나 **완전 투명**(0), **희미하게**(80), **유리**(150), **부드럽게**(200), **불투명**(255), **사용자 지정 투명도**(0–255)를 선택합니다. 값을 고르면 해당 영역만 켜집니다. 꺼도 마지막 값은 유지됩니다.
+- 예: 작업표시줄은 **완전 투명**, 빠른 설정은 **불투명**, 미디어 카드는 **희미하게**로 각각 다르게 사용할 수 있습니다.
 - `설정 > 제거`: 설치된 실행 파일, 시작 작업, 앱 레지스트리 설정, 포함된 인증서 등록을 제거합니다.
 - `업데이트 확인`: 최신 GitHub Release를 수동으로 확인합니다.
 - `로그 열기`: 업데이트 로그 파일을 엽니다.
+
+## 기능별 실제 화면
+
+실제 Windows 11 셸과 앱 메뉴를 촬영했습니다. 투명한 부분을 구분하기 위해 임시 파란 격자 창을 뒤에 놓았습니다. 각 영역을 하나씩 조절했으며, 미디어 사진은 화면의 글자·이미지만 포함합니다.
+
+| 영역 | Windows 기본 모습 | 영역별 투명화 |
+| --- | --- | --- |
+| Taskbar | ![Taskbar before](../docs/images/1.1.19/taskbar-before.png) | ![Taskbar clear](../docs/images/1.1.19/taskbar-clear.png) |
+| Hidden tray icons | ![Hidden tray icons before](../docs/images/1.1.19/hidden-icons-before.png) | ![Icons with a clear popup background](../docs/images/1.1.19/hidden-icons-clear.png) |
+| Start / Search | ![Start before](../docs/images/1.1.19/start-before.png) | ![Start clear with opaque icons and labels](../docs/images/1.1.19/start-clear.png) |
+| Notifications / Calendar | ![Calendar before](../docs/images/1.1.19/notifications-before.png) | ![Calendar clear](../docs/images/1.1.19/notifications-clear.png) |
+| Quick settings | ![Quick settings before](../docs/images/1.1.19/quick-settings-before.png) | ![Quick settings clear](../docs/images/1.1.19/quick-settings-clear.png) |
+| Media card | ![Media card before](../docs/images/1.1.19/quick-settings-before.png) | ![Media card clear](../docs/images/1.1.19/media-clear.png) |
+
+**서로 다른 값:** 미디어 카드 80, 빠른 설정 255.
+
+<img src="../docs/images/1.1.19/media-independent.png" alt="Media card at 80 and quick settings at 255" width="390" />
+
+**여섯 영역별 메뉴와 미디어 전용 슬라이더:**
+
+![Independent background controls](../docs/images/1.1.19/settings-overview.png)
+![Media opacity slider](../docs/images/1.1.19/media-slider.png)
+
+<details>
+<summary>창 투명도·단축키·언어 설정</summary>
+
+![Window opacity slider](../docs/images/1.1.19/window-slider.png)
+![Configurable shortcut combinations](../docs/images/1.1.19/hotkeys.png)
+![Language options](../docs/images/1.1.19/language.png)
+
+</details>
+
+[1.1.19 릴리즈 노트](../releaseNotes-1.1.19.md)에서 변경 사항과 검증 내용을 확인할 수 있습니다.
 
 ## 업데이트
 

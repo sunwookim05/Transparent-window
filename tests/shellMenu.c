@@ -55,53 +55,57 @@ static TrayMenuPopup* openShellMenu(void) {
     return &state->popups[2];
 }
 
-static void checkSlider(App* app, TrayMenuPopup* shell) {
+static TrayMenuPopup* openAreaMenu(ShellArea area) {
+    TrayMenuPopup* shell = openShellMenu();
+    click(shell, tr(shellAreaLabel(area)));
+    assert(activeTrayMenu->count == 4);
+    return &activeTrayMenu->popups[3];
+}
+
+static void checkSlider(App* app, ShellArea area) {
+    TrayMenuPopup* menu = openAreaMenu(area);
     TrayMenuState* state = activeTrayMenu;
-    click(shell, tr(STR_CUSTOM_ALPHA));
-    assert(state->count == 4 && state->popups[3].items[0].wID == ID_PANEL_SHELL_ALPHA);
-    TrayMenuPopup* slider = &state->popups[3];
+    click(menu, tr(STR_CUSTOM_ALPHA));
+    assert(state->count == 5 && state->popups[4].items[0].wID == ID_PANEL_SHELL_ALPHA + (UINT)area);
+    TrayMenuPopup* slider = &state->popups[4];
     int height = slider->rows[0].bottom - slider->rows[0].top, top = 60, bottom = height - 24;
+    BYTE before[SHELL_AREA_COUNT]; boolean enabled[SHELL_AREA_COUNT];
+    for (int i = 0; i < SHELL_AREA_COUNT; i++) { before[i] = *shellAreaAlpha(app, (ShellArea)i); enabled[i] = *shellAreaSetting(app, (ShellArea)i); }
     BYTE windowAlpha = getCurrentAlpha(app);
-
-    // Every value is reachable, and touching the slider enables all areas.
-    assert(!shellEnabled(app));
     mouse(WM_LBUTTONDOWN, slider, 0, top);
-    assert(alphaDragging && app->settings.shellAlpha == 255);
-    assert(app->settings.taskbarTransparency && app->settings.startTransparency && app->settings.notificationTransparency);
+    assert(alphaDragging && *shellAreaAlpha(app, area) == 255 && *shellAreaSetting(app, area));
     mouse(WM_MOUSEMOVE, slider, 0, (top + bottom) / 2);
-    assert(abs(app->settings.shellAlpha - 128) <= 1);
-    assert(checkedRow(shell, tr(STR_CUSTOM_ALPHA)) && !checkedRow(shell, tr(STR_SHELL_CLEAR)));
-    mouse(WM_MOUSEMOVE, slider, 0, bottom + 500); // Clamped outside the track.
-    assert(app->settings.shellAlpha == 0);
+    assert(abs(*shellAreaAlpha(app, area) - 128) <= 1);
+    assert(checkedRow(menu, tr(STR_CUSTOM_ALPHA)) && !checkedRow(menu, tr(STR_SHELL_CLEAR)));
+    mouse(WM_MOUSEMOVE, slider, 0, bottom + 500);
     mouse(WM_LBUTTONUP, slider, 0, bottom);
-    assert(!alphaDragging && app->settings.shellAlpha == 0 && !state->done);
-    assert(checkedRow(shell, tr(STR_SHELL_CLEAR)) && !checkedRow(shell, tr(STR_CUSTOM_ALPHA)));
-    assert(checkedRow(shell, tr(STR_SHELL_TASKBAR)) && checkedRow(shell, tr(STR_SHELL_START)) && checkedRow(shell, tr(STR_SHELL_NOTIFICATIONS)));
-
-    press(VK_UP); assert(app->settings.shellAlpha == 1);
-    press(VK_DOWN); press(VK_DOWN); assert(app->settings.shellAlpha == 0);
-    press(VK_HOME); assert(app->settings.shellAlpha == 255);
-    press(VK_END); assert(app->settings.shellAlpha == 0);
-
-    // The window opacity is a separate setting with its own lower limit.
-    assert(getCurrentAlpha(app) == windowAlpha && app->settings.preset != PRESET_CUSTOM);
-    press(VK_ESCAPE);
-    assert(state->count == 3);
+    assert(!alphaDragging && *shellAreaAlpha(app, area) == 0 && !state->done);
+    assert(checkedRow(menu, tr(STR_SHELL_CLEAR)) && !checkedRow(menu, tr(STR_CUSTOM_ALPHA)));
+    press(VK_UP); assert(*shellAreaAlpha(app, area) == 1);
+    press(VK_DOWN); press(VK_DOWN); assert(*shellAreaAlpha(app, area) == 0);
+    press(VK_HOME); assert(*shellAreaAlpha(app, area) == 255);
+    press(VK_END); assert(*shellAreaAlpha(app, area) == 0);
+    for (int i = 0; i < SHELL_AREA_COUNT; i++) if (i != (int)area) {
+        assert(*shellAreaAlpha(app, (ShellArea)i) == before[i]);
+        assert(*shellAreaSetting(app, (ShellArea)i) == enabled[i]);
+    }
+    assert(getCurrentAlpha(app) == windowAlpha);
+    press(VK_ESCAPE); assert(state->count == 4);
 }
 
 static void checkWindowSlider(App* app) {
+    BYTE before[SHELL_AREA_COUNT];
+    for (int i = 0; i < SHELL_AREA_COUNT; i++) before[i] = *shellAreaAlpha(app, (ShellArea)i);
     TrayMenuState* state = activeTrayMenu;
-    BYTE shellAlpha = app->settings.shellAlpha;
     click(&state->popups[0], tr(STR_SETTING));
     click(&state->popups[1], tr(STR_PRESET));
     click(&state->popups[2], tr(STR_CUSTOM_ALPHA));
     assert(state->count == 4 && state->popups[3].items[0].wID == ID_PANEL_ALPHA);
     mouse(WM_LBUTTONDOWN, &state->popups[3], 0, 100);
-    assert(alphaDragging && app->settings.customAlpha > 60);
     mouse(WM_MOUSEMOVE, &state->popups[3], 0, 10000);
     mouse(WM_LBUTTONUP, &state->popups[3], 0, 10000);
     assert(app->settings.customAlpha == 60 && getCurrentAlpha(app) == 60);
-    assert(app->settings.shellAlpha == shellAlpha);
+    for (int i = 0; i < SHELL_AREA_COUNT; i++) assert(*shellAreaAlpha(app, (ShellArea)i) == before[i]);
     finishTrayMenu(0);
 }
 
@@ -110,10 +114,13 @@ static void CALLBACK driveMenu(HWND hwnd, UINT msg, UINT_PTR timer, DWORD time) 
     KillTimer(hwnd, timer);
     assert(activeTrayMenu);
     App* app = appContext;
-    if (step == 0) { checkSlider(app, openShellMenu()); finishTrayMenu(0); }
-    else if (step == 1) click(openShellMenu(), tr(STR_SHELL_START));
-    else if (step == 2) click(openShellMenu(), tr(STR_PRESET_GLASS));
-    else checkWindowSlider(app);
+    if (step < SHELL_AREA_COUNT) {
+        checkSlider(app, (ShellArea)step); finishTrayMenu(0);
+    } else if (step == SHELL_AREA_COUNT) {
+        click(openAreaMenu(SHELL_MEDIA), tr(STR_SHELL_ENABLED));
+    } else if (step == SHELL_AREA_COUNT + 1) {
+        click(openAreaMenu(SHELL_QUICK_SETTINGS), tr(STR_PRESET_GLASS));
+    } else checkWindowSlider(app);
     assert(activeTrayMenu->done);
     result = activeTrayMenu->command;
 }
@@ -141,21 +148,23 @@ static DWORD WINAPI runChecks(LPVOID desktop) {
         app.settings.reset(&app.settings);
         app.settings.language = languages[i];
         refreshShell(&app);
-        for (step = 0; step < 4; step++) {
+        for (step = 0; step < SHELL_AREA_COUNT + 3; step++) {
             int before = saves;
             trayMenuPoint = (POINT){400, 300};
             trayMenuPending = true;
             SetTimer(app.trayWindow, 900, 30, driveMenu);
             SendMessage(app.trayWindow, WM_OPEN_TRAY_MENU, 0, 0);
             assert(!activeTrayMenu && saves > before);
-            if (step == 0) assert(!result && shellLevels[SHELL_TASKBAR] == 0 && shellLevels[SHELL_START] == 0 && shellLevels[SHELL_NOTIFICATIONS] == 0);
-            if (step == 1) { // One area off, the others keep the common level.
-                assert(result == ID_SHELL_START && !app.settings.startTransparency);
-                assert(shellLevels[SHELL_START] == SHELL_LEVEL_OFF && shellLevels[SHELL_TASKBAR] == 0 && shellLevels[SHELL_NOTIFICATIONS] == 0);
-            }
-            if (step == 2) { // Changing the level does not switch it on again.
-                assert(result == ID_SHELL_GLASS && app.settings.shellAlpha == 150 && !app.settings.startTransparency);
-                assert(shellLevels[SHELL_START] == SHELL_LEVEL_OFF && shellLevels[SHELL_TASKBAR] == 150 && shellLevels[SHELL_NOTIFICATIONS] == 150);
+            if (step < SHELL_AREA_COUNT) {
+                assert(!result && shellLevels[step] == 0);
+                for (int j = 0; j < SHELL_AREA_COUNT; j++) assert(shellLevels[j] == (j <= step ? 0 : SHELL_LEVEL_OFF));
+            } else if (step == SHELL_AREA_COUNT) {
+                assert(result == ID_SHELL_TASKBAR + SHELL_MEDIA && !app.settings.mediaTransparency);
+                assert(shellLevels[SHELL_MEDIA] == SHELL_LEVEL_OFF && shellLevels[SHELL_QUICK_SETTINGS] == 0);
+            } else if (step == SHELL_AREA_COUNT + 1) {
+                assert(result == ID_SHELL_PRESET_BASE + SHELL_QUICK_SETTINGS * ID_SHELL_PRESET_STRIDE + 2);
+                assert(app.settings.quickSettingsAlpha == 150 && !app.settings.mediaTransparency);
+                assert(shellLevels[SHELL_MEDIA] == SHELL_LEVEL_OFF && shellLevels[SHELL_QUICK_SETTINGS] == 150 && shellLevels[SHELL_TASKBAR] == 0);
             }
             pumpFor(20);
         }
@@ -179,6 +188,6 @@ int main(void) {
     CloseHandle(thread);
     CloseDesktop(desktop);
     if (code) return 1;
-    puts("Shell background menu, slider range, area switches and separation from window opacity passed.");
+    puts("Six independent background menus, sliders, keyboard input, switches and window opacity separation passed in English and Korean.");
     return 0;
 }

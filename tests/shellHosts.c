@@ -6,7 +6,7 @@
 #include <tlhelp32.h>
 #include <shlobj.h>
 
-typedef struct { DWORD id; const WCHAR* executable; BOOL running, suspended, refuses, attached; int level, messages, attaches; } MockProcess;
+typedef struct { DWORD id; const WCHAR* executable; BOOL running, suspended, refuses, attached; int level, messages, attaches; int areaLevels[6], areaMessages[6]; } MockProcess;
 enum { EXPLORER, START, SEARCH, NOTIFICATIONS, QUICK, OTHER, PROCESS_COUNT };
 static MockProcess processes[PROCESS_COUNT];
 static ULONGLONG now;
@@ -37,9 +37,13 @@ static DWORD mockWindowProcess(HWND window, DWORD* id) {
     return 1;
 }
 static BOOL mockPost(HWND window, UINT message, WPARAM w, LPARAM l) {
-    (void)message; (void)l;
+    (void)l;
     MockProcess* process = &processes[(ULONG_PTR)window - 0x2000];
-    process->level = (int)w; process->messages++;
+    int area = message - (WM_APP + 1);
+    assert(area >= 0 && area < 6);
+    process->areaLevels[area] = (int)w; process->areaMessages[area]++;
+    int mainArea = process == &processes[EXPLORER] ? 0 : process == &processes[START] || process == &processes[SEARCH] ? 1 : 2;
+    if (area == mainArea) { process->level = (int)w; process->messages++; }
     return TRUE;
 }
 static HANDLE mockSnapshot(DWORD flags, DWORD id) { (void)flags; (void)id; scans++; scanPosition = -1; return handleOf(0); }
@@ -131,6 +135,7 @@ static HRESULT WINAPI mockAttach(LPCWSTR endpoint, DWORD id, LPCWSTR xaml, LPCWS
 
 static void setLevels(int taskbar, int start, int notifications) {
     shellLevels[SHELL_TASKBAR] = taskbar; shellLevels[SHELL_START] = start; shellLevels[SHELL_NOTIFICATIONS] = notifications;
+    shellLevels[SHELL_TRAY] = taskbar; shellLevels[SHELL_QUICK_SETTINGS] = shellLevels[SHELL_MEDIA] = notifications;
 }
 
 static boolean pass(boolean woken) {
@@ -223,6 +228,19 @@ int main(void) {
     processes[NOTIFICATIONS].running = FALSE;
     processes[OTHER].id = processes[NOTIFICATIONS].id; processes[OTHER].executable = L"Other.exe";
     assert(passHour() && !processes[OTHER].attached);
+
+    // Media alone wakes both notification hosts without enabling their panels.
+    begin(); shellLevels[SHELL_MEDIA] = 80;
+    assert(!pass(true));
+    assert(!processes[EXPLORER].attached && !processes[START].attached && !processes[SEARCH].attached);
+    assert(processes[NOTIFICATIONS].areaLevels[SHELL_MEDIA] == 80 && processes[QUICK].areaLevels[SHELL_MEDIA] == 80);
+    assert(processes[QUICK].areaLevels[SHELL_QUICK_SETTINGS] == SHELL_LEVEL_OFF);
+    int mediaMessages = processes[QUICK].areaMessages[SHELL_MEDIA];
+    shellLevels[SHELL_QUICK_SETTINGS] = 200; pass(true);
+    assert(processes[QUICK].areaLevels[SHELL_MEDIA] == 80 && processes[QUICK].areaMessages[SHELL_MEDIA] == mediaMessages);
+    assert(processes[QUICK].areaLevels[SHELL_QUICK_SETTINGS] == 200);
+    shellLevels[SHELL_MEDIA] = SHELL_LEVEL_OFF; pass(true);
+    assert(processes[QUICK].areaLevels[SHELL_MEDIA] == SHELL_LEVEL_OFF && processes[QUICK].areaLevels[SHELL_QUICK_SETTINGS] == 200);
 
     puts("Shell processes: discovery, suspension, restarts, reused IDs, retry intervals and level messages passed (mocked).");
     return 0;

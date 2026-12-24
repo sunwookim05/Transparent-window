@@ -136,6 +136,8 @@ static void checkSubmenuPointerIntent(void) {
 }
 static void checkAlphaMenu(App* app) {
     TrayMenuPopup* popup = &activeTrayMenu->popups[3];
+    if (popup->items[0].wID != ID_PANEL_ALPHA)
+        fprintf(stderr,"Unexpected alpha panel: mode=%d right=%d first=%u levels=%d\n",mode,rightClickNavigation,popup->items[0].wID,activeTrayMenu->count);
     assert(popup->items[0].wID == ID_PANEL_ALPHA);
     assertMenuAlive();
     POINT top = menuRowPoint(popup, 0, 60);
@@ -277,7 +279,19 @@ int main(void) {
     App app = new_App(); app.settings.reset(&app.settings);
     app.settings.save = saveSettings; app.applyExplorerAutoAll = updateWindows; appContext = &app; ensureUiResources();
     WNDCLASSA wc = {0}; wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandle(NULL);
-    wc.lpszClassName = "TopLevelWindowForOverflowXamlIsland"; assert(RegisterClassA(&wc));
+    const char* shellPopups[] = {"TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow"};
+    for (int i = 0; i < 2; i++) {
+        wc.lpszClassName = shellPopups[i]; assert(RegisterClassA(&wc));
+        HWND shell = CreateWindowExA(0,wc.lpszClassName,"",WS_POPUP,0,0,100,100,NULL,NULL,wc.hInstance,NULL);
+        assert(shell && !isPopupMenuWindow(shell));
+        app.settings.popupTransparency = true; app.settings.preset = PRESET_GHOST;
+        applyPopupTransparency(&app,shell);
+        applyExplorerAutoWindow(shell,(LPARAM)&app);
+        winEventCallback(NULL,EVENT_OBJECT_SHOW,shell,OBJID_WINDOW,0,0,0);
+        assert(!(GetWindowLong(shell,GWL_EXSTYLE) & WS_EX_LAYERED) && !app.tracker.count);
+        DestroyWindow(shell);
+    }
+    wc.lpszClassName = "SystemTransparencyTestPopup"; assert(RegisterClassA(&wc));
     HWND overflow = CreateWindowExA(0, wc.lpszClassName, "", WS_POPUP, 0, 0, 100, 100, NULL, NULL, wc.hInstance, NULL);
     assert(overflow && isPopupMenuWindow(overflow));
     app.settings.preset = PRESET_CUSTOM; app.settings.customAlpha = 60; applyPopupTransparency(&app, overflow);

@@ -86,6 +86,11 @@ static const IID IID_XamlUiElement = /* IUIElement */
 #define XAML_UIELEMENT_GET_OPACITY 9
 #define XAML_UIELEMENT_PUT_OPACITY 10
 
+static const IID IID_XamlUiElement10 =
+    {0xd531c629,0xad2c,0x5f6b,{0xad,0xcf,0xfb,0x87,0x28,0x7d,0x18,0xd7}};
+#define XAML_UIELEMENT10_GET_SHADOW 11
+#define XAML_UIELEMENT10_PUT_SHADOW 12
+
 static const IID IID_XamlFrameworkElement = /* IFrameworkElement */
     {0xa391d09b, 0x4a99, 0x4b7c, {0x9d, 0x8d, 0x6f, 0xa5, 0xd0, 0x1f, 0x6f, 0xbf}};
 #define XAML_FRAMEWORKELEMENT_GET_NAME 33

@@ -50,10 +50,14 @@ static void repaintTrayMenu(void) {
             if (!item) continue;
             if (!info->hSubMenu && info->wID >= ID_PRESET_SOLID && info->wID <= ID_PRESET_GHOST)
                 item->checked = appContext->settings.preset == (TransparencyPreset)(info->wID - ID_PRESET_SOLID);
-            if (!info->hSubMenu && info->wID >= ID_SHELL_TASKBAR && info->wID <= ID_SHELL_SOLID)
+            if (!info->hSubMenu && ((info->wID >= ID_SHELL_TASKBAR && info->wID < ID_SHELL_TASKBAR + SHELL_AREA_COUNT) || shellPresetAlpha(info->wID) >= 0))
                 item->checked = shellItemChecked(appContext, info->wID);
-            if (info->hSubMenu && GetMenuItemID(info->hSubMenu, 0) == ID_PANEL_SHELL_ALPHA)
-                item->checked = shellItemChecked(appContext, ID_PANEL_SHELL_ALPHA);
+            if (info->hSubMenu) {
+                UINT child = GetMenuItemID(info->hSubMenu, 0);
+                if ((child >= ID_PANEL_SHELL_ALPHA && child < ID_PANEL_SHELL_ALPHA + SHELL_AREA_COUNT) ||
+                    (child >= ID_SHELL_TASKBAR && child < ID_SHELL_TASKBAR + SHELL_AREA_COUNT))
+                    item->checked = shellItemChecked(appContext, child);
+            }
             if (info->hSubMenu && GetMenuItemID(info->hSubMenu, 0) == ID_PANEL_ALPHA)
                 item->checked = appContext->settings.preset == PRESET_CUSTOM;
         }
@@ -73,17 +77,19 @@ static void saveMenuAlpha(int value) {
     repaintTrayMenu();
 }
 
-/* Two rows share the slider: windows, which must stay visible, and the shell
- * backgrounds, which may become fully clear. */
-static boolean isAlphaPanel(UINT id) { return id == ID_PANEL_ALPHA || id == ID_PANEL_SHELL_ALPHA; }
-static int minimumPanelAlpha(UINT id) { return id == ID_PANEL_SHELL_ALPHA ? 0 : 60; }
+/* Window opacity and the six independent background sliders. */
+static boolean isShellAlphaPanel(UINT id) {
+    return id >= ID_PANEL_SHELL_ALPHA && id < ID_PANEL_SHELL_ALPHA + SHELL_AREA_COUNT;
+}
+static boolean isAlphaPanel(UINT id) { return id == ID_PANEL_ALPHA || isShellAlphaPanel(id); }
+static int minimumPanelAlpha(UINT id) { return isShellAlphaPanel(id) ? 0 : 60; }
 static int currentPanelAlpha(UINT id) {
-    return id == ID_PANEL_SHELL_ALPHA ? appContext->settings.shellAlpha : getCurrentAlpha(appContext);
+    return isShellAlphaPanel(id) ? *shellAreaAlpha(appContext, (ShellArea)(id - ID_PANEL_SHELL_ALPHA)) : getCurrentAlpha(appContext);
 }
 
 static void savePanelAlpha(UINT id, int value) {
-    if (id != ID_PANEL_SHELL_ALPHA) { saveMenuAlpha(value); return; }
-    setShellAlpha(appContext, value);
+    if (!isShellAlphaPanel(id)) { saveMenuAlpha(value); return; }
+    setShellAlpha(appContext, (ShellArea)(id - ID_PANEL_SHELL_ALPHA), value);
     repaintTrayMenu();
 }
 

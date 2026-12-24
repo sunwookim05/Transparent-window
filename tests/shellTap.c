@@ -33,6 +33,9 @@ typedef HRESULT (WINAPI* AttachProc)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, CLSID, LP
 
 static const WCHAR* testArea = L"";
 static HWND window, owner;
+static ShellArea testSurface;
+static BOOL mixed;
+static int expectedLevels[PANELS];
 static IUnknown *reader, *source;
 static WCHAR dll[MAX_PATH];
 
@@ -97,8 +100,8 @@ static BOOL shows(int level) {
     Panel panels[PANELS];
     capture(panels);
     for (int i = 0; i < PANELS; i++)
-        if (!nearly(panels[i].background, faded(original[i].background, level)) ||
-            !nearly(panels[i].border, faded(original[i].border, level)) || panels[i].icon != RGB(255, 0, 0)) return FALSE;
+        if (!nearly(panels[i].background, faded(original[i].background, mixed ? expectedLevels[i] : level)) ||
+            !nearly(panels[i].border, faded(original[i].border, mixed ? expectedLevels[i] : level)) || panels[i].icon != RGB(255, 0, 0)) return FALSE;
     return TRUE;
 }
 
@@ -110,7 +113,7 @@ static void expect(int level, DWORD timeout, const char* step) {
             fprintf(stderr, "%ls: %s: not shown at level %d\n", testArea, step, level);
             for (int i = 0; i < PANELS; i++)
                 fprintf(stderr, "  panel %d: background %d of %d, border %d of %d, icon %06lx\n", i, p[i].background,
-                    faded(original[i].background, level), p[i].border, faded(original[i].border, level), p[i].icon);
+                    faded(original[i].background, mixed ? expectedLevels[i] : level), p[i].border, faded(original[i].border, mixed ? expectedLevels[i] : level), p[i].icon);
             ExitProcess(1);
         }
         pump(30);
@@ -126,12 +129,18 @@ static HWND control(void) {
     return found;
 }
 
-static void setLevel(int level) { CHECK(PostMessageW(control(), WM_SHELL_TAP_LEVEL, (WPARAM)(LONG_PTR)level, (LPARAM)owner)); }
+static void setSurfaceLevel(ShellArea surface, int level) {
+    CHECK(PostMessageW(control(), WM_SHELL_TAP_LEVEL + surface, (WPARAM)(LONG_PTR)level, (LPARAM)owner));
+}
+static void setLevel(int level) {
+    if (mixed) for (int i = 0; i < PANELS; i++) { expectedLevels[i] = level; setSurfaceLevel((ShellArea[]){SHELL_NOTIFICATIONS, SHELL_QUICK_SETTINGS, SHELL_MEDIA}[i], level); }
+    else setSurfaceLevel(testSurface, level);
+}
 
 static DWORD WINAPI attach(void* result) {
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     AttachProc proc = (AttachProc)(void*)GetProcAddress(GetModuleHandleW(L"Windows.UI.Xaml.dll"), "InitializeXamlDiagnosticsEx");
-    *(HRESULT*)result = proc ? proc(L"VisualDiagConnection1", GetCurrentProcessId(), L"", dll, CLSID_ShellTap, testArea) : E_FAIL;
+    *(HRESULT*)result = proc ? proc(L"VisualDiagConnection1", GetCurrentProcessId(), L"", dll, CLSID_ShellTap, shellAreaGroup(testSurface)) : E_FAIL;
     CoUninitialize();
     return 0;
 }
@@ -144,9 +153,9 @@ static DWORD WINAPI attach(void* result) {
 
 /* Panels that contain their icon: solid, acrylic, and the unnamed footer. */
 static const WCHAR notifications[] = PAGE(
-    L"<Grid x:Name='ControlCenterRegion' Background='Black' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>"
+    L"<Grid x:Name='FocusGrid' Background='Black' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>"
     L"<Grid x:Name='NotificationCenterGrid' Grid.Column='1' BorderBrush='Black' BorderThickness='6'><Grid.Background>" ACRYLIC L"</Grid.Background>" ICON L"</Grid>"
-    L"<Grid x:Name='L1Grid' Grid.Column='2'><Border Background='Black' BorderBrush='Black' BorderThickness='6'/>" ICON L"</Grid>");
+    L"<Grid x:Name='CalendarCenterGrid' Grid.Column='2' Background='Black' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>");
 /* Backgrounds that are separate elements behind the icon. */
 static const WCHAR start[] = PAGE(
     L"<Border x:Name='AcrylicBorder' Background='Black' BorderBrush='Black' BorderThickness='6'/>" ICON
@@ -157,6 +166,31 @@ static const WCHAR taskbar[] = PAGE(
     L"<Border x:Name='BackgroundControl' Grid.ColumnSpan='3' Background='Black'/>" ICON
     L"<Rectangle Grid.Column='1' Width='24' Height='24' Fill='#FF0000'/><Rectangle Grid.Column='2' Width='24' Height='24' Fill='#FF0000'/>");
 
+static const WCHAR tray[] = PAGE(
+    L"<Border x:Name='OverflowFlyoutBackgroundBorder' Grid.ColumnSpan='3' Background='Black' BorderBrush='Black' BorderThickness='6'><Border.Shadow><ThemeShadow/></Border.Shadow><Grid>"
+    L"<Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>" ICON
+    L"<Rectangle Grid.Column='1' Width='24' Height='24' Fill='#FF0000'/><Rectangle Grid.Column='2' Width='24' Height='24' Fill='#FF0000'/>"
+    L"</Grid></Border>");
+static const WCHAR quick[] = PAGE(
+    L"<Grid x:Name='ControlCenterRegion' Background='Black' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>"
+    L"<Grid x:Name='PageContent' Grid.Column='1' Background='Black' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>"
+    L"<Grid x:Name='L1Grid' Grid.Column='2'><Border Background='Black' BorderBrush='Black' BorderThickness='6'/>" ICON L"</Grid>");
+static const WCHAR media[] = PAGE(
+    L"<Grid x:Name='MediaTransportControlsRegion' Background='Black' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>"
+    L"<Grid x:Name='MediaTransportControlsRoot' Grid.Column='1' Background='Black' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>"
+    L"<Grid x:Name='MediaTransportControlsRegion' Grid.Column='2' Background='Black' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>");
+static const WCHAR mixedPage[] = PAGE(
+    L"<Grid.Resources><SolidColorBrush x:Key='Shared' Color='Black'/></Grid.Resources>"
+    L"<Grid x:Name='FocusGrid' Background='{StaticResource Shared}' BorderBrush='{StaticResource Shared}' BorderThickness='6'>" ICON L"</Grid>"
+    L"<Grid x:Name='ControlCenterRegion' Grid.Column='1' Background='{StaticResource Shared}' BorderBrush='{StaticResource Shared}' BorderThickness='6'>" ICON L"</Grid>"
+    L"<Grid x:Name='MediaTransportControlsRegion' Grid.Column='2' Background='{StaticResource Shared}' BorderBrush='{StaticResource Shared}' BorderThickness='6'>" ICON L"</Grid>");
+
+static const WCHAR mixedAcrylic[] = PAGE(
+    L"<Grid.Resources><AcrylicBrush x:Key='Shared' BackgroundSource='Backdrop' TintColor='Black' TintOpacity='1' FallbackColor='Black'/></Grid.Resources>"
+    L"<Grid x:Name='FocusGrid' Background='{StaticResource Shared}' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>"
+    L"<Grid x:Name='ControlCenterRegion' Grid.Column='1' Background='{StaticResource Shared}' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>"
+    L"<Grid x:Name='MediaTransportControlsRegion' Grid.Column='2' Background='{StaticResource Shared}' BorderBrush='Black' BorderThickness='6'>" ICON L"</Grid>");
+
 static IUnknown* showPage(const WCHAR* xaml) {
     IUnknown* page = callWithString(reader, 6, xaml);
     IUnknown* element = query(page, &IID_XamlUiElement);
@@ -165,8 +199,28 @@ static IUnknown* showPage(const WCHAR* xaml) {
     return page;
 }
 
+static void checkTrayShadow(IUnknown* page, int level) {
+    if (testSurface != SHELL_TRAY) return;
+    IUnknown *panel = query(page,&IID_XamlPanel), *children = NULL, *child = NULL, *element = NULL, *shadow = NULL;
+    CHECK(SUCCEEDED(XAML_METHOD(panel,6,XamlGetObject)(panel,&children)));
+    CHECK(SUCCEEDED(((HRESULT (STDMETHODCALLTYPE*)(void*, UINT32, IUnknown**))(*(void***)children)[6])(children,0,&child)));
+    element = query(child,&IID_XamlUiElement10);
+    CHECK(SUCCEEDED(XAML_METHOD(element,XAML_UIELEMENT10_GET_SHADOW,XamlGetObject)(element,&shadow)));
+    CHECK((shadow != NULL) == (level != 0));
+    if (shadow) IUnknown_Release(shadow);
+    IUnknown_Release(element); IUnknown_Release(child); IUnknown_Release(children); IUnknown_Release(panel);
+}
+
 static int runArea(const WCHAR* name) {
-    const WCHAR* xaml = !wcscmp(name, SHELL_AREA_TASKBAR) ? taskbar : !wcscmp(name, SHELL_AREA_START) ? start : notifications;
+    const WCHAR* names[] = {L"taskbar", L"start", L"notifications", L"tray", L"quick", L"media", L"mixed", L"shared-acrylic"};
+    const WCHAR* pages[] = {taskbar, start, notifications, tray, quick, media, mixedPage, mixedAcrylic};
+    int index = 0;
+    while (index < 8 && wcscmp(names[index], name)) index++;
+    CHECK(index < 8);
+    mixed = index >= 6;
+    testSurface = mixed ? SHELL_NOTIFICATIONS : (ShellArea)index;
+    for (int i = 0; i < PANELS; i++) expectedLevels[i] = SHELL_LEVEL_OFF;
+    const WCHAR* xaml = pages[index];
     testArea = name;
     CHECK(SUCCEEDED(RoInitialize(RO_INIT_SINGLETHREADED)));
     WNDCLASSW wc = {.lpfnWndProc = DefWindowProcW, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"ShellTapTest"};
@@ -211,6 +265,7 @@ static int runArea(const WCHAR* name) {
     for (size_t i = 0; i < sizeof(levels) / sizeof(levels[0]); i++) {
         setLevel(levels[i]);
         expect(levels[i], 1500, "level");
+        checkTrayShadow(page, levels[i]);
     }
 
     // New content gets the level when it is created, not at the next tick.
@@ -242,11 +297,23 @@ static int runArea(const WCHAR* name) {
         IUnknown_Release(brush); IUnknown_Release(loaded); IUnknown_Release(grid);
     }
 
+    if (mixed) {
+        ShellArea surfaces[] = {SHELL_NOTIFICATIONS, SHELL_QUICK_SETTINGS, SHELL_MEDIA};
+        int distinct[] = {0, 80, 200};
+        for (int i = 0; i < PANELS; i++) { expectedLevels[i] = distinct[i]; setSurfaceLevel(surfaces[i], distinct[i]); }
+        expect(0, 1500, "three independent levels in the same process");
+        expectedLevels[2] = SHELL_LEVEL_OFF; setSurfaceLevel(SHELL_MEDIA, SHELL_LEVEL_OFF);
+        expect(0, 1500, "media off preserves quick settings and notifications");
+        expectedLevels[2] = 255; setSurfaceLevel(SHELL_MEDIA, 255);
+        expect(0, 1500, "media solid preserves other levels");
+    }
     setLevel(SHELL_LEVEL_OFF);
     expect(SHELL_LEVEL_OFF, 1500, "switched off");
+    checkTrayShadow(page, SHELL_LEVEL_OFF);
     setLevel(0);
     expect(0, 1500, "switched on again");
     DestroyWindow(owner); // As if the app had crashed.
+    for (int i = 0; i < PANELS; i++) expectedLevels[i] = SHELL_LEVEL_OFF;
     expect(SHELL_LEVEL_OFF, 4000, "restored after the app disappeared");
     printf("%ls: levels, new and re-inserted content, restoration and crash recovery passed.\n", name);
     fflush(stdout);
@@ -257,17 +324,17 @@ int wmain(int argc, WCHAR** argv) {
     if (argc < 2 || !GetFullPathNameW(argv[1], MAX_PATH, dll, NULL)) { fputs("Usage: shellTap.test.exe ShellTap.dll [area]\n", stderr); return 2; }
     if (argc > 2) return runArea(argv[2]);
     // A process shows one area, like the shell processes. Run them together.
-    const WCHAR* areas[] = {SHELL_AREA_TASKBAR, SHELL_AREA_START, SHELL_AREA_NOTIFICATIONS};
-    PROCESS_INFORMATION processes[3];
+    const WCHAR* areas[] = {L"taskbar", L"start", L"notifications", L"tray", L"quick", L"media", L"mixed", L"shared-acrylic"};
+    PROCESS_INFORMATION processes[8];
     int failures = 0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 8; i++) {
         WCHAR self[MAX_PATH], command[MAX_PATH * 2 + 32];
         STARTUPINFOW startup = {.cb = sizeof(startup)};
         GetModuleFileNameW(NULL, self, MAX_PATH);
         swprintf(command, sizeof(command) / sizeof(command[0]), L"\"%ls\" \"%ls\" %ls", self, dll, areas[i]);
         if (!CreateProcessW(NULL, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &processes[i])) return 1;
     }
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 8; i++) {
         DWORD code = 1;
         if (WaitForSingleObject(processes[i].hProcess, 60000) == WAIT_TIMEOUT) TerminateProcess(processes[i].hProcess, 1);
         GetExitCodeProcess(processes[i].hProcess, &code);

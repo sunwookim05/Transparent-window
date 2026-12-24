@@ -51,7 +51,8 @@ typedef enum {
     STR_SHELL_TASKBAR,
     STR_SHELL_START,
     STR_SHELL_NOTIFICATIONS,
-    STR_SHELL_CLEAR
+    STR_SHELL_CLEAR,
+    STR_SHELL_TRAY, STR_SHELL_QUICK_SETTINGS, STR_SHELL_MEDIA, STR_SHELL_ENABLED
 } StringId;
 
 static LanguageMode effectiveLanguage(App* self) {
@@ -115,10 +116,14 @@ static const WCHAR* textFor(LanguageMode language, StringId id) {
         case STR_MIDDLE_CLICK: return ko ? L"중간 클릭" : L"Middle Click";
         case STR_MOUSE_WHEEL: return ko ? L"마우스 휠" : L"Mouse Wheel";
         case STR_NONE: return ko ? L"없음" : L"None";
-        case STR_SHELL: return ko ? L"작업표시줄 / 시작 / 알림 센터" : L"Taskbar / Start / Notifications";
-        case STR_SHELL_TASKBAR: return ko ? L"작업표시줄 투명화" : L"Taskbar Transparency";
-        case STR_SHELL_START: return ko ? L"시작 메뉴 투명화" : L"Start Menu Transparency";
-        case STR_SHELL_NOTIFICATIONS: return ko ? L"알림 센터 / 빠른 설정 투명화" : L"Notifications / Quick Settings Transparency";
+        case STR_SHELL: return ko ? L"시스템 배경 투명도" : L"System Backgrounds";
+        case STR_SHELL_TASKBAR: return ko ? L"작업표시줄" : L"Taskbar";
+        case STR_SHELL_START: return ko ? L"시작 메뉴 / 검색" : L"Start / Search";
+        case STR_SHELL_NOTIFICATIONS: return ko ? L"알림 센터 / 달력" : L"Notifications / Calendar";
+        case STR_SHELL_TRAY: return ko ? L"숨겨진 트레이 아이콘" : L"Hidden Tray Icons";
+        case STR_SHELL_QUICK_SETTINGS: return ko ? L"빠른 설정" : L"Quick Settings";
+        case STR_SHELL_MEDIA: return ko ? L"미디어 카드" : L"Media Card";
+        case STR_SHELL_ENABLED: return ko ? L"투명화 사용" : L"Enable Transparency";
         case STR_SHELL_CLEAR: return ko ? L"완전 투명" : L"Clear";
     }
 

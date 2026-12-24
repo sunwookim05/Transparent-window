@@ -17,6 +17,11 @@ static void reset(Settings* self) {
     self->startTransparency = false;
     self->notificationTransparency = false;
     self->shellAlpha = 0;
+    self->trayTransparency = false;
+    self->quickSettingsTransparency = false;
+    self->mediaTransparency = false;
+    self->taskbarAlpha = self->startAlpha = self->notificationAlpha = 0;
+    self->trayAlpha = self->quickSettingsAlpha = self->mediaAlpha = 0;
 }
 
 static int countModifiers(DWORD modifiers) {
@@ -97,6 +102,25 @@ static void load(Settings* self) {
     if (readDword(key, "ShellAlpha", &val) && val <= 255)
         self->shellAlpha = (BYTE)val;
 
+    /* Seed new settings from the previous shared value, then honor overrides. */
+    self->taskbarAlpha = self->startAlpha = self->notificationAlpha = self->shellAlpha;
+    self->trayAlpha = self->quickSettingsAlpha = self->mediaAlpha = self->shellAlpha;
+    self->trayTransparency = self->taskbarTransparency;
+    self->quickSettingsTransparency = self->mediaTransparency = self->notificationTransparency;
+#define LOAD_BOOL(name, field) if (readDword(key, name, &val) && val <= 1) self->field = (boolean)val
+#define LOAD_ALPHA(name, field) if (readDword(key, name, &val) && val <= 255) self->field = (BYTE)val
+    LOAD_BOOL("TrayTransparency", trayTransparency);
+    LOAD_BOOL("QuickSettingsTransparency", quickSettingsTransparency);
+    LOAD_BOOL("MediaTransparency", mediaTransparency);
+    LOAD_ALPHA("TaskbarAlpha", taskbarAlpha);
+    LOAD_ALPHA("StartAlpha", startAlpha);
+    LOAD_ALPHA("NotificationAlpha", notificationAlpha);
+    LOAD_ALPHA("TrayAlpha", trayAlpha);
+    LOAD_ALPHA("QuickSettingsAlpha", quickSettingsAlpha);
+    LOAD_ALPHA("MediaAlpha", mediaAlpha);
+#undef LOAD_BOOL
+#undef LOAD_ALPHA
+
     RegCloseKey(key);
 }
 
@@ -133,6 +157,17 @@ static void save(Settings* self) {
     RegSetValueExA(key, "StartTransparency", 0, REG_DWORD, (BYTE*)&startTransparency, sizeof(DWORD));
     RegSetValueExA(key, "NotificationTransparency", 0, REG_DWORD, (BYTE*)&notificationTransparency, sizeof(DWORD));
     RegSetValueExA(key, "ShellAlpha", 0, REG_DWORD, (BYTE*)&shellAlpha, sizeof(DWORD));
+#define SAVE_FIELD(name, field) do { DWORD value = self->field; RegSetValueExA(key, name, 0, REG_DWORD, (BYTE*)&value, sizeof(value)); } while (0)
+    SAVE_FIELD("TrayTransparency", trayTransparency);
+    SAVE_FIELD("QuickSettingsTransparency", quickSettingsTransparency);
+    SAVE_FIELD("MediaTransparency", mediaTransparency);
+    SAVE_FIELD("TaskbarAlpha", taskbarAlpha);
+    SAVE_FIELD("StartAlpha", startAlpha);
+    SAVE_FIELD("NotificationAlpha", notificationAlpha);
+    SAVE_FIELD("TrayAlpha", trayAlpha);
+    SAVE_FIELD("QuickSettingsAlpha", quickSettingsAlpha);
+    SAVE_FIELD("MediaAlpha", mediaAlpha);
+#undef SAVE_FIELD
     RegCloseKey(key);
 }
 

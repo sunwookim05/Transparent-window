@@ -4,14 +4,15 @@
 #define COBJMACROS
 #include <windows.h>
 #include <ocidl.h>
+#include <roapi.h>
 #include <stdlib.h>
 #include <wchar.h>
 
 #include "ShellTapProtocol.h"
 #include "XamlDiagnostics.h"
 
-#define UI_WINDOW_CLASS L"SystemTransparency.ShellTap.Ui"
-#define WM_UI_REFRESH (WM_APP + 2)
+#define UI_WINDOW_CLASS L"SystemTransparency.ShellTap.Ui.4"
+#define WM_UI_REFRESH (WM_APP + 20)
 #define MAX_UI_THREADS 32
 #define TICK_TIMER 1
 #define TICK_MS 2000
@@ -23,38 +24,40 @@ typedef enum {
 
 /* Element names are not a public contract. One that a Windows build does not
  * have is simply never matched, and that background keeps the system look. */
-static const struct { const WCHAR *area, *name; FadeMode mode; } rules[] = {
-    {SHELL_AREA_TASKBAR, L"BackgroundControl", FADE_ELEMENT},
+static const struct { ShellArea area; const WCHAR* name; FadeMode mode; } rules[] = {
+    {SHELL_TASKBAR, L"BackgroundControl", FADE_ELEMENT},
+    // This Border contains the icon grid: fade its brushes, never its children.
+    {SHELL_TRAY, L"OverflowFlyoutBackgroundBorder", FADE_BRUSHES},
 
     // Start and its phone companion. A shadow without its panel would remain
     // visible as a dark rectangle, so shadows fade along.
-    {SHELL_AREA_START, L"AcrylicBorder", FADE_ELEMENT},
-    {SHELL_AREA_START, L"AcrylicOverlay", FADE_ELEMENT},
-    {SHELL_AREA_START, L"StartDropShadow", FADE_ELEMENT},
-    {SHELL_AREA_START, L"RightCompanionDropShadow", FADE_ELEMENT},
+    {SHELL_START, L"AcrylicBorder", FADE_ELEMENT},
+    {SHELL_START, L"AcrylicOverlay", FADE_ELEMENT},
+    {SHELL_START, L"StartDropShadow", FADE_ELEMENT},
+    {SHELL_START, L"RightCompanionDropShadow", FADE_ELEMENT},
     // Search, which replaces Start while typing.
-    {SHELL_AREA_START, L"AppBorder", FADE_ELEMENT},
-    {SHELL_AREA_START, L"AccentAppBorder", FADE_ELEMENT},
-    {SHELL_AREA_START, L"LayerBorder", FADE_ELEMENT},
-    {SHELL_AREA_START, L"AccentLayerBorder", FADE_ELEMENT},
-    {SHELL_AREA_START, L"dropshadow", FADE_ELEMENT},
+    {SHELL_START, L"AppBorder", FADE_ELEMENT},
+    {SHELL_START, L"AccentAppBorder", FADE_ELEMENT},
+    {SHELL_START, L"LayerBorder", FADE_ELEMENT},
+    {SHELL_START, L"AccentLayerBorder", FADE_ELEMENT},
+    {SHELL_START, L"dropshadow", FADE_ELEMENT},
 
     // Notification center, calendar and notification banners.
-    {SHELL_AREA_NOTIFICATIONS, L"NotificationCenterGrid", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"CalendarCenterGrid", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"CalendarHeaderMinimizedOverlay", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"CalendarControlScrollViewer", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"FocusGrid", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"ToastBackgroundBorder", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"ToastBackgroundBorder2", FADE_BRUSHES},
+    {SHELL_NOTIFICATIONS, L"NotificationCenterGrid", FADE_BRUSHES},
+    {SHELL_NOTIFICATIONS, L"CalendarCenterGrid", FADE_BRUSHES},
+    {SHELL_NOTIFICATIONS, L"CalendarHeaderMinimizedOverlay", FADE_BRUSHES},
+    {SHELL_NOTIFICATIONS, L"CalendarControlScrollViewer", FADE_BRUSHES},
+    {SHELL_NOTIFICATIONS, L"FocusGrid", FADE_BRUSHES},
+    {SHELL_NOTIFICATIONS, L"ToastBackgroundBorder", FADE_BRUSHES},
+    {SHELL_NOTIFICATIONS, L"ToastBackgroundBorder2", FADE_BRUSHES},
     // Quick settings, its media card and its detail pages.
-    {SHELL_AREA_NOTIFICATIONS, L"ControlCenterRegion", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"MediaTransportControlsRegion", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"MediaTransportControlsRoot", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"FullScreenPageRoot", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"PageHeader", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"PageContent", FADE_BRUSHES},
-    {SHELL_AREA_NOTIFICATIONS, L"ListContent", FADE_BRUSHES},
+    {SHELL_QUICK_SETTINGS, L"ControlCenterRegion", FADE_BRUSHES},
+    {SHELL_MEDIA, L"MediaTransportControlsRegion", FADE_BRUSHES},
+    {SHELL_MEDIA, L"MediaTransportControlsRoot", FADE_BRUSHES},
+    {SHELL_QUICK_SETTINGS, L"FullScreenPageRoot", FADE_BRUSHES},
+    {SHELL_QUICK_SETTINGS, L"PageHeader", FADE_BRUSHES},
+    {SHELL_QUICK_SETTINGS, L"PageContent", FADE_BRUSHES},
+    {SHELL_QUICK_SETTINGS, L"ListContent", FADE_BRUSHES},
 };
 /* The strip behind the quick settings footer: an unnamed Border in this Grid. */
 #define FOOTER_PARENT L"L1Grid"
@@ -73,14 +76,23 @@ static const struct { const IID* iid; int slot; } brushProperties[BRUSH_COUNT][4
 };
 
 /* An object whose Opacity is currently changed, and the value to put back. */
-typedef struct { IUnknown* object; double original; } Fade;
+#include "ShellBrush.inc"
+
+typedef struct {
+    IUnknown* object;
+    double original;
+    IUnknown *source, *owner;
+    int put;
+} Fade;
 
 typedef struct Target {
     struct Target* next;
     InstanceHandle handle;
     FadeMode mode;
+    ShellArea area;
     BOOL removed;
     IUnknown* element;
+    IUnknown* shadow;
     Fade fades[BRUSH_COUNT]; // FADE_ELEMENT uses only the first.
 } Target;
 
@@ -95,7 +107,10 @@ static int uiWindowCount;
 static HINSTANCE module;
 static DWORD uiThreadSlot = TLS_OUT_OF_INDEXES;
 static volatile LONG started;
-static volatile LONG level = SHELL_LEVEL_OFF;
+static volatile LONG levels[SHELL_AREA_COUNT] = {
+    SHELL_LEVEL_OFF, SHELL_LEVEL_OFF, SHELL_LEVEL_OFF,
+    SHELL_LEVEL_OFF, SHELL_LEVEL_OFF, SHELL_LEVEL_OFF
+};
 static XamlDiagnostics* diagnostics;
 static const WCHAR* area;
 
@@ -116,6 +131,19 @@ static const Fade* findShared(const UiThread* ui, const Fade* fade, const IUnkno
 
 static void endFade(const UiThread* ui, Fade* fade, FadeMode mode) {
     if (!fade->object) return;
+    if (fade->source) {
+        IUnknown *value = NULL, *current = NULL;
+        if (SUCCEEDED(XAML_METHOD(fade->owner,fade->put-1,XamlGetObject)(fade->owner,&value)) && value) {
+            IUnknown_QueryInterface(value,&IID_XamlBrush,(void**)&current);
+            IUnknown_Release(value);
+        }
+        /* A theme change may already have supplied another brush. */
+        if (current == fade->object)
+            XAML_METHOD(fade->owner,fade->put,BrushPutObject)(fade->owner,fade->source);
+        if (current) IUnknown_Release(current);
+        IUnknown_Release(fade->source); IUnknown_Release(fade->owner);
+        fade->source = fade->owner = NULL;
+    }
     if (!findShared(ui, fade, fade->object)) setOpacity(fade, mode, fade->original);
     IUnknown_Release(fade->object);
     fade->object = NULL;
@@ -140,27 +168,65 @@ static void updateFade(const UiThread* ui, Fade* fade, FadeMode mode, IUnknown* 
     if (fade->object) setOpacity(fade, mode, fade->original * wanted / 255.0);
 }
 
-static IUnknown* currentBrush(IUnknown* element, int property) {
+static IUnknown* currentBrush(IUnknown* element, int property, IUnknown** propertyOwner, int* put) {
     for (int i = 0; i < 4; i++) {
         IUnknown *owner = NULL, *value = NULL, *brush = NULL;
         if (FAILED(IUnknown_QueryInterface(element, brushProperties[property][i].iid, (void**)&owner))) continue;
         HRESULT result = XAML_METHOD(owner, brushProperties[property][i].slot, XamlGetObject)(owner, &value);
-        IUnknown_Release(owner);
         if (SUCCEEDED(result) && value) {
             IUnknown_QueryInterface(value, &IID_XamlBrush, (void**)&brush);
             IUnknown_Release(value);
         }
+        if (brush) { *propertyOwner = owner; *put = brushProperties[property][i].slot + 1; }
+        else IUnknown_Release(owner);
         return brush;
     }
     return NULL;
 }
 
+static void refreshShadow(Target* target, LONG wanted) {
+    IUnknown *element = NULL, *current = NULL;
+    if (FAILED(IUnknown_QueryInterface(target->element,&IID_XamlUiElement10,(void**)&element))) return;
+    if (SUCCEEDED(XAML_METHOD(element,XAML_UIELEMENT10_GET_SHADOW,XamlGetObject)(element,&current))) {
+        if (wanted == 0 && current) {
+            if (SUCCEEDED(XAML_METHOD(element,XAML_UIELEMENT10_PUT_SHADOW,BrushPutObject)(element,NULL))) {
+                if (target->shadow) IUnknown_Release(target->shadow);
+                target->shadow = current; current = NULL;
+            }
+        } else if (wanted != 0 && target->shadow) {
+            if (!current) XAML_METHOD(element,XAML_UIELEMENT10_PUT_SHADOW,BrushPutObject)(element,target->shadow);
+            IUnknown_Release(target->shadow); target->shadow = NULL;
+        }
+    }
+    if (current) IUnknown_Release(current);
+    IUnknown_Release(element);
+}
+
 static void refreshTarget(const UiThread* ui, Target* target) {
-    LONG wanted = level;
+    LONG wanted = levels[target->area];
+    refreshShadow(target, wanted);
     for (int i = 0; i < BRUSH_COUNT; i++) {
         IUnknown* object = NULL;
         if (wanted == SHELL_LEVEL_OFF) { endFade(ui, &target->fades[i], target->mode); continue; }
-        if (target->mode == FADE_BRUSHES) object = currentBrush(target->element, i);
+        if (target->mode == FADE_BRUSHES) {
+            IUnknown* owner = NULL; int put = 0;
+            Fade* fade = &target->fades[i];
+            object = currentBrush(target->element, i, &owner, &put);
+            if (object && object == fade->object) {
+                setOpacity(fade, FADE_BRUSHES, fade->original * wanted / 255.0);
+            } else {
+                endFade(ui, fade, FADE_BRUSHES);
+                IUnknown* copy = object ? cloneBrush(object) : NULL;
+                if (copy && SUCCEEDED(XAML_METHOD(owner,put,BrushPutObject)(owner,copy))) {
+                    IUnknown_AddRef(object); IUnknown_AddRef(owner);
+                    updateFade(ui, fade, FADE_BRUSHES, copy, wanted);
+                    fade->source = object; fade->owner = owner; fade->put = put;
+                } else if (copy) IUnknown_Release(copy);
+            }
+            if (object) IUnknown_Release(object);
+            if (owner) IUnknown_Release(owner);
+            continue;
+        }
         else if (!i) IUnknown_QueryInterface(target->element, opacity[FADE_ELEMENT].iid, (void**)&object);
         updateFade(ui, &target->fades[i], target->mode, object, wanted);
     }
@@ -173,6 +239,7 @@ static void sweepTargets(UiThread* ui) {
         Target* target = *link;
         if (!target->removed) { link = &target->next; continue; }
         for (int i = 0; i < BRUSH_COUNT; i++) endFade(ui, &target->fades[i], target->mode);
+        refreshShadow(target, SHELL_LEVEL_OFF);
         *link = target->next;
         IUnknown_Release(target->element);
         free(target);
@@ -240,17 +307,19 @@ static BOOL isFooter(const ParentChildRelation* relation, const VisualElement* e
     return match;
 }
 
-static BOOL findRule(const ParentChildRelation* relation, const VisualElement* element, FadeMode* mode) {
+static BOOL findRule(const ParentChildRelation* relation, const VisualElement* element, FadeMode* mode, ShellArea* surface) {
     for (size_t i = 0; element->Name && i < sizeof(rules) / sizeof(rules[0]); i++) {
-        if (wcscmp(rules[i].name, element->Name) || wcscmp(rules[i].area, area)) continue;
+        if (wcscmp(rules[i].name, element->Name) || wcscmp(shellAreaGroup(rules[i].area), area)) continue;
         *mode = rules[i].mode;
+        *surface = rules[i].area;
         return TRUE;
     }
     *mode = FADE_BRUSHES;
+    *surface = SHELL_QUICK_SETTINGS;
     return isFooter(relation, element);
 }
 
-static void addTarget(InstanceHandle handle, FadeMode mode) {
+static void addTarget(InstanceHandle handle, FadeMode mode, ShellArea surface) {
     UiThread* ui = ensureUiThread();
     if (!ui) return;
     for (Target* target = ui->targets; target; target = target->next)
@@ -259,13 +328,14 @@ static void addTarget(InstanceHandle handle, FadeMode mode) {
     if (!target) return;
     target->handle = handle;
     target->mode = mode;
+    target->area = surface;
     if (FAILED(diagnostics->lpVtbl->GetIInspectableFromHandle(diagnostics, handle, &target->element)) || !target->element) {
         free(target);
         return;
     }
     target->next = ui->targets;
     ui->targets = target;
-    if (level != SHELL_LEVEL_OFF) refreshTarget(ui, target);
+    if (levels[surface] != SHELL_LEVEL_OFF) refreshTarget(ui, target);
 }
 
 static void removeTarget(InstanceHandle handle) {
@@ -293,8 +363,9 @@ static HRESULT STDMETHODCALLTYPE callbackChange(VisualTreeCallback* self, Parent
         VisualElement element, VisualMutationType mutation) {
     (void)self;
     FadeMode mode;
+    ShellArea surface;
     if (mutation == VISUAL_REMOVE) removeTarget(element.Handle);
-    else if (findRule(&relation, &element, &mode)) addTarget(element.Handle, mode);
+    else if (findRule(&relation, &element, &mode, &surface)) addTarget(element.Handle, mode, surface);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE callbackState(VisualTreeCallback* self, InstanceHandle element, int state, LPCWSTR context) {
@@ -306,14 +377,17 @@ static VisualTreeCallback callback = {&callbackVtbl};
 
 static LRESULT CALLBACK controlProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     static HWND owner;
-    if (msg == WM_SHELL_TAP_LEVEL) {
+    if (msg >= WM_SHELL_TAP_LEVEL && msg < WM_SHELL_TAP_LEVEL + SHELL_AREA_COUNT) {
         owner = (HWND)l;
-        InterlockedExchange(&level, max(SHELL_LEVEL_OFF, min(255, (LONG)w)));
+        InterlockedExchange(&levels[msg - WM_SHELL_TAP_LEVEL], max(SHELL_LEVEL_OFF, min(255, (LONG)w)));
     } else if (msg == WM_TIMER && w == TICK_TIMER) {
-        if (!IsWindow(owner)) InterlockedExchange(&level, SHELL_LEVEL_OFF);
+        if (!IsWindow(owner))
+            for (int i = 0; i < SHELL_AREA_COUNT; i++) InterlockedExchange(&levels[i], SHELL_LEVEL_OFF);
     } else return DefWindowProcW(hwnd, msg, w, l);
+    BOOL enabled = FALSE;
+    for (int i = 0; i < SHELL_AREA_COUNT; i++) enabled |= levels[i] != SHELL_LEVEL_OFF;
     // The tick also covers brushes that a theme change has replaced.
-    if (level == SHELL_LEVEL_OFF) KillTimer(hwnd, TICK_TIMER);
+    if (!enabled) KillTimer(hwnd, TICK_TIMER);
     else SetTimer(hwnd, TICK_TIMER, TICK_MS, NULL);
     postRefresh();
     return 0;
@@ -345,8 +419,9 @@ static DWORD WINAPI controlThread(void* parameter) {
 }
 
 static const WCHAR* findArea(const WCHAR* name) {
-    for (size_t i = 0; name && i < sizeof(rules) / sizeof(rules[0]); i++)
-        if (!wcscmp(rules[i].area, name)) return rules[i].area;
+    static const WCHAR* const groups[] = {SHELL_AREA_TASKBAR, SHELL_AREA_START, SHELL_AREA_NOTIFICATIONS};
+    for (size_t i = 0; name && i < sizeof(groups) / sizeof(groups[0]); i++)
+        if (!wcscmp(groups[i], name)) return groups[i];
     return NULL;
 }
 

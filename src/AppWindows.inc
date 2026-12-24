@@ -24,7 +24,9 @@ static boolean isPopupMenuWindow(HWND hwnd) {
     if (!strcmp(cls, "#32768"))
         return true;
     if (!strcmp(cls, "NotifyIconOverflowWindow") || !strcmp(cls, "TopLevelWindowForOverflowXamlIsland"))
-        return true;
+        /* ShellTap owns the background. Layering this HWND would fade icons
+         * and override the independently saved hidden-icons setting. */
+        return false;
 
     exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
     style = GetWindowLong(hwnd, GWL_STYLE);

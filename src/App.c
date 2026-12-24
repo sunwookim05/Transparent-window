@@ -54,14 +54,9 @@
 #define ID_LANG_ENGLISH     41
 #define ID_LANG_KOREAN      42
 
-#define ID_SHELL_TASKBAR       50
-#define ID_SHELL_START         51
-#define ID_SHELL_NOTIFICATIONS 52
-#define ID_SHELL_CLEAR         53
-#define ID_SHELL_GHOST         54
-#define ID_SHELL_GLASS         55
-#define ID_SHELL_SOFT          56
-#define ID_SHELL_SOLID         57
+#define ID_SHELL_TASKBAR 50
+#define ID_SHELL_PRESET_BASE 1600
+#define ID_SHELL_PRESET_STRIDE 16
 
 #define ID_ALPHA_EDIT       1001
 #define ID_ALPHA_SLIDER     1002
@@ -125,7 +120,7 @@ typedef struct {
     UINT id;
 } MenuItemData;
 
-static MenuItemData menuItems[64];
+static MenuItemData menuItems[128];
 static int menuItemCount = 0;
 
 static void resetMenuItems(void) {
@@ -135,7 +130,7 @@ static void resetMenuItems(void) {
 static MenuItemData* newMenuItem(const WCHAR* text, boolean checked, boolean submenu, boolean separator) {
     MenuItemData* item;
 
-    if (menuItemCount >= 64)
+    if (menuItemCount >= 128)
         return null;
 
     item = &menuItems[menuItemCount++];
@@ -268,7 +263,6 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         HMENU alphaEditor = CreatePopupMenu();
         HMENU keysEditor = CreatePopupMenu();
         HMENU shell = CreatePopupMenu();
-        HMENU shellAlphaEditor = CreatePopupMenu();
         HBRUSH menuBrush = CreateSolidBrush(UI_MENU_BG);
         MENUINFO menuInfo = {0};
         LanguageMode displayLanguage = effectiveLanguage(self);
@@ -285,8 +279,6 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         SetMenuInfo(alphaEditor, &menuInfo);
         SetMenuInfo(keysEditor, &menuInfo);
         SetMenuInfo(shell, &menuInfo);
-        SetMenuInfo(shellAlphaEditor, &menuInfo);
-        appendDarkMenu(shellAlphaEditor, MF_STRING, ID_PANEL_SHELL_ALPHA, L"", false, false);
         appendDarkMenu(alphaEditor, MF_STRING, ID_PANEL_ALPHA, L"", false, false);
         appendDarkMenu(keysEditor, MF_STRING, ID_PANEL_APPLY, tr(STR_HOTKEY_APPLY), false, false);
         appendDarkMenu(keysEditor, MF_STRING, ID_PANEL_RESTORE, tr(STR_HOTKEY_RESTORE), false, false);
@@ -314,17 +306,8 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
 
         appendDarkMenu(setting, MF_POPUP, (UINT_PTR)preset, tr(STR_PRESET), false, true);
 
-        appendDarkMenu(shell, MF_STRING, ID_SHELL_TASKBAR, tr(STR_SHELL_TASKBAR), shellItemChecked(self, ID_SHELL_TASKBAR), false);
-        // Windows 10 draws these two differently; there is nothing to attach to.
-        appendDarkMenu(shell, MF_STRING | (shellAreaSupported(SHELL_START) ? 0 : MF_DISABLED), ID_SHELL_START, tr(STR_SHELL_START), shellItemChecked(self, ID_SHELL_START), false);
-        appendDarkMenu(shell, MF_STRING | (shellAreaSupported(SHELL_NOTIFICATIONS) ? 0 : MF_DISABLED), ID_SHELL_NOTIFICATIONS, tr(STR_SHELL_NOTIFICATIONS), shellItemChecked(self, ID_SHELL_NOTIFICATIONS), false);
-        appendDarkSeparator(shell);
-        appendDarkMenu(shell, MF_STRING, ID_SHELL_CLEAR, tr(STR_SHELL_CLEAR), shellItemChecked(self, ID_SHELL_CLEAR), false);
-        appendDarkMenu(shell, MF_STRING, ID_SHELL_GHOST, tr(STR_PRESET_GHOST), shellItemChecked(self, ID_SHELL_GHOST), false);
-        appendDarkMenu(shell, MF_STRING, ID_SHELL_GLASS, tr(STR_PRESET_GLASS), shellItemChecked(self, ID_SHELL_GLASS), false);
-        appendDarkMenu(shell, MF_STRING, ID_SHELL_SOFT, tr(STR_PRESET_SOFT), shellItemChecked(self, ID_SHELL_SOFT), false);
-        appendDarkMenu(shell, MF_STRING, ID_SHELL_SOLID, tr(STR_PRESET_SOLID), shellItemChecked(self, ID_SHELL_SOLID), false);
-        appendDarkMenu(shell, MF_POPUP, (UINT_PTR)shellAlphaEditor, tr(STR_CUSTOM_ALPHA), shellItemChecked(self, ID_PANEL_SHELL_ALPHA), true);
+        for (int i = 0; i < SHELL_AREA_COUNT; i++)
+            appendShellAreaMenu(self, shell, (ShellArea)i, &menuInfo);
         appendDarkMenu(setting, MF_POPUP, (UINT_PTR)shell, tr(STR_SHELL), false, true);
         appendDarkSeparator(setting);
         appendDarkMenu(setting, MF_STRING, ID_SETTING_UNINSTALL, tr(STR_UNINSTALL), false, false);
@@ -354,6 +337,11 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
         DestroyMenu(root);
         DeleteObject(menuBrush);
 
+        if (cmd >= ID_SHELL_TASKBAR && cmd < ID_SHELL_TASKBAR + SHELL_AREA_COUNT) {
+            toggleShellArea(self, (ShellArea)(cmd - ID_SHELL_TASKBAR));
+        } else if (shellPresetAlpha(cmd) >= 0) {
+            setShellAlpha(self, (ShellArea)((cmd - ID_SHELL_PRESET_BASE) / ID_SHELL_PRESET_STRIDE), shellPresetAlpha(cmd));
+        }
         switch (cmd) {
             case 1:
                 ShellExecuteA(null, "open", "https://github.com/sunwookim05", null, null, SW_SHOWNORMAL);
@@ -389,20 +377,6 @@ static LRESULT CALLBACK trayWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) 
                 self->settings.save(&self->settings);
                 break;
 
-
-            case ID_SHELL_TASKBAR:
-            case ID_SHELL_START:
-            case ID_SHELL_NOTIFICATIONS:
-                toggleShellArea(self, (ShellArea)(cmd - ID_SHELL_TASKBAR));
-                break;
-
-            case ID_SHELL_CLEAR:
-            case ID_SHELL_GHOST:
-            case ID_SHELL_GLASS:
-            case ID_SHELL_SOFT:
-            case ID_SHELL_SOLID:
-                setShellAlpha(self, shellPresetAlpha(cmd));
-                break;
 
             case ID_LANG_SYSTEM:
             case ID_LANG_ENGLISH:

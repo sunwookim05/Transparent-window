@@ -37,11 +37,12 @@ It is written in C with the Win32 API. The app is distributed as a single execut
   - vertical draggable slider
   - live alpha value (60–255) and immediate saving
   - live updates to enabled Explorer and popup transparency targets.
-- Taskbar, Start menu and notification center transparency on Windows 11:
-  - one shared opacity from 0 (completely clear) to 255, separate from the window presets
-  - only backgrounds fade; icons and text stay fully opaque
-  - also covers Search, the calendar, quick settings and notification banners
-  - each of the three areas can be switched on or off.
+- Six independent system background controls on Windows 11: taskbar, hidden tray icons, Start/Search, notifications/calendar, quick settings, and the media card.
+  - Each has its own on/off switch, presets, and a live 0–255 opacity slider.
+  - Changing a preset or slider enables only that area; other areas keep their settings.
+  - Backgrounds fade while icons, text, album art, and playback buttons remain visible.
+  - Clear mode removes the target's XAML shadow as well as its background and border.
+  - Existing shared shell settings migrate automatically to the separate controls.
 - Clickable shortcut combinations inside the Hotkeys submenu, with automatic saving and visible recording state.
 - Restore tracked windows' original opacity and layered styles on normal application exit.
 - Dark uninstall confirmation dialog from the tray settings menu.
@@ -82,10 +83,44 @@ Right-click the tray icon to open the menu.
 - `Setting > Language`: choose System default, English, or Korean.
 - `Setting > Preset`: choose the transparency level used by automatic mode and the apply-preset shortcut.
 - `Setting > Preset > Custom Alpha`: choose an opacity from 60 to 255 inside the submenu.
-- `Setting > Taskbar / Start / Notifications`: switch each area on or off and choose the opacity they share: `Clear` (0), `Ghost` (80), `Glass` (150), `Soft` (200), `Solid` (255), or any value from 0 to 255 with `Custom Alpha`. Choosing an opacity while all three are off turns them all on.
+- `Setting > System Backgrounds > [area]`: open **Taskbar**, **Hidden Tray Icons**, **Start / Search**, **Notifications / Calendar**, **Quick Settings**, or **Media Card**. Each submenu has **Enable Transparency**, five presets (**Clear** 0, **Ghost** 80, **Glass** 150, **Soft** 200, **Solid** 255), and **Custom Alpha** (0–255). Selecting an opacity enables only the chosen area. Turning it off restores the Windows appearance and remembers its opacity for next time.
+- For example, set **Taskbar → Clear**, **Quick Settings → Solid**, and **Media Card → Ghost** to give each its own appearance.
 - `Setting > Uninstall`: remove the installed executable, startup task, app registry settings, and bundled certificate registration.
 - `Check for Updates`: manually check the latest GitHub Release.
 - `Open Log`: open the updater log file.
+
+## Screenshots
+
+Actual Windows 11 captures using the production menu and shell module. The blue grid is a temporary background window that makes transparency visible. Each area was adjusted separately; media screenshots contain visual metadata only.
+
+| Area | Windows appearance | Independently transparent |
+| --- | --- | --- |
+| Taskbar | ![Taskbar before](docs/images/1.1.19/taskbar-before.png) | ![Taskbar clear](docs/images/1.1.19/taskbar-clear.png) |
+| Hidden tray icons | ![Hidden tray icons before](docs/images/1.1.19/hidden-icons-before.png) | ![Icons with a clear popup background](docs/images/1.1.19/hidden-icons-clear.png) |
+| Start / Search | ![Start before](docs/images/1.1.19/start-before.png) | ![Start clear with opaque icons and labels](docs/images/1.1.19/start-clear.png) |
+| Notifications / Calendar | ![Calendar before](docs/images/1.1.19/notifications-before.png) | ![Calendar clear](docs/images/1.1.19/notifications-clear.png) |
+| Quick settings | ![Quick settings before](docs/images/1.1.19/quick-settings-before.png) | ![Quick settings clear](docs/images/1.1.19/quick-settings-clear.png) |
+| Media card | ![Media card before](docs/images/1.1.19/quick-settings-before.png) | ![Media card clear](docs/images/1.1.19/media-clear.png) |
+
+**Separate values:** the media card uses Ghost (80) while quick settings stays Solid (255).
+
+<img src="docs/images/1.1.19/media-independent.png" alt="Media card at 80 and quick settings at 255" width="390" />
+
+**Six separate menus and the media card's slider:**
+
+![Independent background controls](docs/images/1.1.19/settings-overview.png)
+![Media opacity slider](docs/images/1.1.19/media-slider.png)
+
+<details>
+<summary>Window opacity, hotkeys, and language options</summary>
+
+![Window opacity slider](docs/images/1.1.19/window-slider.png)
+![Configurable shortcut combinations](docs/images/1.1.19/hotkeys.png)
+![Language options](docs/images/1.1.19/language.png)
+
+</details>
+
+See [1.1.19 release notes](releaseNotes-1.1.19.md) for changes and validation. To reproduce captures, build the app and run [tools/captureExamples.ps1](tools/captureExamples.ps1) with its native helper; see [the capture guide](docs/screenshots.md).
 
 ## Updating
 
@@ -109,7 +144,7 @@ The script first builds `ShellTap.dll`, which is embedded in the executable. The
 - The app is optimized for Windows Explorer and common shell windows.
 - Popup menu transparency is best effort on Windows 11. Classic Win32 menu windows are handled conservatively so context menus keep opening reliably.
 - The tray context menu owns mouse capture and input handling, so editable submenu rows do not dismiss the menu as completed commands.
-- To fade the taskbar, Start and notification center, the app loads a small DLL into the Windows shell processes that draw them. The normal look returns when the app exits. After uninstalling, a DLL that is still in use is deleted at the next restart.
+- To fade the system backgrounds, the app loads a small DLL into the Windows shell processes that draw them. The normal look returns when the app exits. After uninstalling, a DLL that is still in use is deleted at the next restart.
 - Only the taskbar option is available on Windows 10.
 - Similar tools, such as TranslucentTB or the Windhawk Start menu and notification center stylers, change the same backgrounds. Use only one of them for each area.
 - Administrator rights are required for first-run setup, certificate registration, and highest-privilege startup registration.
