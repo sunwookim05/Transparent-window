@@ -41,6 +41,7 @@
 #define DASH_SHARE_AUDIO 3131
 #define DASH_SHARE_AUDIO_VOLUME 3132
 #define DASH_SHARE_AUDIO_VALUE 3133
+#define DASH_SHARE_MEDIA 3134
 #define DASH_BG UI_MENU_BG
 #define DASH_CARD UI_PANEL
 #define DASH_EDGE UI_BORDER
@@ -66,6 +67,7 @@ static HWND dashControl(int id) { return GetDlgItem(dashboard.content,id); }
 static const WCHAR* dashTextSharing(void) { return dashText(L"텍스트 공유",L"Share text"); }
 static const WCHAR* dashFileSharing(void) { return dashText(L"파일·폴더 공유",L"Share files and folders"); }
 static const WCHAR* dashAudioSharing(void) { return dashText(L"소리 공유",L"Share audio"); }
+static const WCHAR* dashMediaSharing(void) { return dashText(L"곡 정보",L"Media info"); }
 static BOOL dashSameComputer(const WCHAR* first,const WCHAR* second) {
     if(!*first || !*second)return FALSE;
     if(!lstrcmpiW(first,second))return TRUE;
@@ -171,8 +173,9 @@ static void dashLayout(void) {
     BOOL transferring=share.computers[max(1,min(3,share.selectedComputer))].transferring;
     dashPlace(DASH_SHARE_CANCEL,(width+12)/2,416+extra,(width-12)/2,34,sharing && transferring);
     dashPlace(DASH_SHARE_KEY,0,334+extra,width,40,sharing);
-    dashPlace(DASH_SHARE_AUDIO,0,378+extra,176,32,sharing);
-    dashPlace(DASH_SHARE_AUDIO_VOLUME,184,380+extra,width-256,28,sharing);
+    dashPlace(DASH_SHARE_AUDIO,0,378+extra,152,32,sharing);
+    dashPlace(DASH_SHARE_MEDIA,160,378+extra,152,32,sharing);
+    dashPlace(DASH_SHARE_AUDIO_VOLUME,320,380+extra,width-392,28,sharing);
     dashPlace(DASH_SHARE_AUDIO_VALUE,width-64,380+extra,64,28,sharing);
     dashPlace(DASH_SHARE_RETURN,0,416+extra,(width-12)/2,34,sharing);
     dashPlace(DASH_SHARE_DISCONNECT,(width+12)/2,416+extra,(width-12)/2,34,sharing && !transferring);
@@ -254,7 +257,13 @@ static void dashPaintContent(HDC dc) {
         if(selected->transferring){unsigned percent=selected->transferBytes?(unsigned)((long double)selected->transferredBytes*100/selected->transferBytes):100;swprintf(transfer,420,L"%u%% · %.1f MB/s · %ls",min(100u,percent),(double)selected->bytesPerSecond/(1024*1024),selected->transferName);detail=transfer;}
         else if(selected->transferError==ERROR_CANCELLED)detail=dashText(L"전송 취소됨 · 다시 붙여넣어 재시도",L"Transfer cancelled · paste again to retry");
         else if(selected->transferError)detail=dashText(L"전송 실패 · 원본 확인 후 다시 복사",L"Transfer failed · check the source and copy again");
-        else if(selected->audioSharing)detail=dashAudioStatus(selected->audioStatus);
+        else if(selected->audioSharing) {
+            if(selected->mediaSharing && selected->audioSupported && !selected->mediaSupported)
+                detail=dashText(L"곡 정보는 양쪽 1.7.0 이상 필요",L"Media info needs 1.7.0 on both PCs");
+            else if(selected->mediaSharing && FAILED(selected->mediaError))
+                detail=dashText(L"곡 정보: Windows 미디어 세션을 확인하세요",L"Media info: check Windows media sessions");
+            else detail=dashAudioStatus(selected->audioStatus);
+        }
         else if(selected->connected && !selected->clipboardSupported)detail=dashText(L"클립보드는 양쪽 1.5.0 이상 필요",L"Clipboard needs 1.5.0 on both PCs");
         if(detail && share.status!=SHARE_FAILED)swprintf(status,800,L"%d/4 · %ls · %ls",max(1,share.connectedComputers),dashShareStatus(&share),detail);
         else swprintf(status,800,L"%d/4 · %ls",max(1,share.connectedComputers),dashShareStatus(&share));
@@ -330,6 +339,8 @@ static void refreshDashboard(void) {
     EnableWindow(dashControl(DASH_SHARE_FILES),*pc->name != 0);
     SendMessageW(dashControl(DASH_SHARE_AUDIO),BM_SETCHECK,pc->audioSharing ? BST_CHECKED : BST_UNCHECKED,0);
     EnableWindow(dashControl(DASH_SHARE_AUDIO),*pc->name != 0);
+    SendMessageW(dashControl(DASH_SHARE_MEDIA),BM_SETCHECK,pc->mediaSharing ? BST_CHECKED : BST_UNCHECKED,0);
+    EnableWindow(dashControl(DASH_SHARE_MEDIA),*pc->name != 0);
     EnableWindow(dashControl(DASH_SHARE_AUDIO_VOLUME),share.isMainComputer && pc->audioSharing);
     dashSetSlider(dashControl(DASH_SHARE_AUDIO_VOLUME),pc->audioVolume);
     WCHAR volume[32];swprintf(volume,32,L"%d%%",pc->audioVolume);dashSetText(dashControl(DASH_SHARE_AUDIO_VALUE),volume);
@@ -392,6 +403,7 @@ static void dashBuildControls(void) {
     dashAdd(L"BUTTON",dashFileSharing(),BS_AUTOCHECKBOX,DASH_SHARE_FILES);
     dashAdd(L"BUTTON",dashText(L"취소",L"Cancel"),BS_OWNERDRAW,DASH_SHARE_CANCEL);
     dashAdd(L"BUTTON",dashAudioSharing(),BS_AUTOCHECKBOX,DASH_SHARE_AUDIO);
+    dashAdd(L"BUTTON",dashMediaSharing(),BS_AUTOCHECKBOX,DASH_SHARE_MEDIA);
     dashAdd(TRACKBAR_CLASSW,L"",TBS_HORZ|TBS_NOTICKS,DASH_SHARE_AUDIO_VOLUME);
     SendMessageW(dashControl(DASH_SHARE_AUDIO_VOLUME),TBM_SETRANGE,TRUE,MAKELPARAM(0,100));
     dashAdd(L"STATIC",L"",SS_RIGHT|SS_CENTERIMAGE,DASH_SHARE_AUDIO_VALUE);
@@ -608,6 +620,7 @@ static LRESULT CALLBACK dashboardProc(HWND window,UINT message,WPARAM w,LPARAM l
             }
             if (id == DASH_SHARE_CANCEL) { InputShareSnapshot share; InputShare_snapshot(app->inputShare,&share); InputShare_cancelTransfer(app->inputShare,share.selectedComputer); }
             if (id == DASH_SHARE_AUDIO) { InputShareSnapshot share;InputShare_snapshot(app->inputShare,&share);InputShare_setAudioSharing(app->inputShare,share.selectedComputer,!share.computers[share.selectedComputer].audioSharing); }
+            if (id == DASH_SHARE_MEDIA) { InputShareSnapshot share;InputShare_snapshot(app->inputShare,&share);InputShare_setMediaSharing(app->inputShare,share.selectedComputer,!share.computers[share.selectedComputer].mediaSharing); }
             if (id == DASH_SHARE_REMOVE) { InputShareSnapshot share; InputShare_snapshot(app->inputShare,&share); InputShare_setComputer(app->inputShare,share.selectedComputer,L""); dashboard.nameDirty=FALSE; }
             if ((id >= DASH_EXPLORER && id <= DASH_STARTUP) || id == DASH_RESET) app->settings.save(&app->settings);
             if (id == DASH_RESET) dashRebuildLabels(); else refreshDashboard();

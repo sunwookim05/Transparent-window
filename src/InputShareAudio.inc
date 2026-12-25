@@ -138,6 +138,7 @@ static void audioRefresh(InputShare* root, int device, BOOL policy)
     }
     ReleaseSRWLockExclusive(&audio->lock);
     SetEvent(audio->wake);
+    mediaRefresh(root, device, policy);
 }
 BOOL InputShare_setMainComputer(InputShare* root, int computer)
 {

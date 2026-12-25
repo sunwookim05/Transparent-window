@@ -23,8 +23,11 @@ static WCHAR previewShareRoot[256];
 #define WM_PREVIEW_CLIPBOARD_PROFILE (WM_APP+119)
 #define WM_PREVIEW_AUDIO_PROFILE (WM_APP+120)
 #define WM_PREVIEW_AUDIO_MENU (WM_APP+121)
+#define WM_PREVIEW_MEDIA (WM_APP+122)
 static App previewApp;
 static HWND previewBackdrop;
+static MediaShare previewMedia;
+static void* previewMediaContext;
 static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l) {
     if (message == WM_PAINT) {
         PAINTSTRUCT paint; HDC dc=BeginPaint(window,&paint); RECT bounds; GetClientRect(window,&bounds);
@@ -39,6 +42,31 @@ static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l)
 static void previewSave(Settings* settings) { (void)settings; }
 static void previewWindows(App* app) { (void)app; }
 static LRESULT CALLBACK previewProc(HWND window,UINT message,WPARAM w,LPARAM l) {
+    if(message==WM_APP+123){InputShare_setMediaSharing(previewApp.inputShare,1,w!=0);refreshDashboard();return 0;}
+    if(message==WM_PREVIEW_MEDIA) {
+        if(previewMediaContext){mediaNativeBackend.close(previewMediaContext);previewMediaContext=NULL;}
+        if(!w){RECT frame;GetWindowRect(dashboard.window,&frame);SetWindowPos(previewBackdrop,HWND_TOPMOST,frame.left-24,frame.top-24,frame.right-frame.left+48,frame.bottom-frame.top+48,SWP_NOACTIVATE|SWP_SHOWWINDOW);return 0;}
+        previewMedia.root=previewApp.inputShare;
+        HRESULT result=mediaNativeBackend.open(&previewMedia,&previewMediaContext);
+        MediaData* data=calloc(1,sizeof(*data));if(!data)return E_OUTOFMEMORY;
+        data->wire.version=data->wire.nonce=1;data->wire.status=4;data->wire.buttons=0xc3;
+        data->wire.position=42LL*10000000;data->wire.duration=210LL*10000000;
+        lstrcpynW(data->wire.title,dashText(L"서브 PC 미디어 예시",L"Remote media preview"),512);
+        wcscpy(data->wire.artist,L"System Transparency");wcscpy(data->wire.album,L"Preview only");
+        BITMAPFILEHEADER file={.bfType=0x4d42,.bfOffBits=sizeof(BITMAPFILEHEADER)+sizeof(BITMAPINFOHEADER)};
+        BITMAPINFOHEADER image={.biSize=sizeof(image),.biWidth=64,.biHeight=64,.biPlanes=1,.biBitCount=32,.biSizeImage=64*64*4};
+        file.bfSize=file.bfOffBits+image.biSizeImage;memcpy(data->cover,&file,sizeof(file));memcpy(data->cover+sizeof(file),&image,sizeof(image));
+        for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+            DWORD color=((x/16+y/16)%2)?0xff397db6u:0xff234b70u;memcpy(data->cover+file.bfOffBits+(y*64+x)*4,&color,4);
+        }
+        data->length=file.bfSize;data->wire.art=mediaImageHash(data->cover,data->length);
+        if(SUCCEEDED(result))result=mediaNativeBackend.publish(previewMediaContext,1,L"DESKTOP-STUDIO",data);
+        free(data);
+        ShowWindow(dashboard.window,SW_HIDE);
+        RECT work;SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
+        SetWindowPos(previewBackdrop,HWND_NOTOPMOST,work.right-500,work.bottom-900,500,900,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        return result;
+    }
     if (message == WM_PREVIEW_AUDIO_PROFILE) {
         if (activeTrayMenu) finishTrayMenu(0);
         InputShare_setMainComputer(previewApp.inputShare,w == 2 ? 1 : 0);
@@ -63,6 +91,7 @@ static LRESULT CALLBACK previewProc(HWND window,UINT message,WPARAM w,LPARAM l) 
             int device=1; InputShareComputer* pc=&snapshot.computers[device];
             appendDarkMenu(options,MF_STRING|MF_DISABLED,0,pc->name,false,false);
             appendDarkMenu(options,MF_STRING,ID_AUDIO_BASE+device*16,dashAudioSharing(),pc->audioSharing,false);
+            appendDarkMenu(options,MF_STRING,ID_AUDIO_BASE+device*16+6,dashMediaSharing(),pc->mediaSharing,false);
             const WCHAR* names[]={dashText(L"음소거",L"Mute"),L"25%",L"50%",L"75%",L"100%"}; const int values[]={0,25,50,75,100};
             for (int i=0;i<5;i++) appendDarkMenu(options,MF_STRING,ID_AUDIO_BASE+device*16+i+1,names[i],pc->audioVolume==values[i],false);
         }
@@ -150,9 +179,12 @@ int main(int argc,char** argv) {
         if (!strcmp(argv[1],"--clipboard-profile") && argc > 2) SendMessageW(owner,WM_PREVIEW_CLIPBOARD_PROFILE,atoi(argv[2]),0);
         if (!strcmp(argv[1],"--audio-profile") && argc > 2) SendMessageW(owner,WM_PREVIEW_AUDIO_PROFILE,atoi(argv[2]),0);
         if (!strcmp(argv[1],"--audio-menu") && argc > 2) PostMessageW(owner,WM_PREVIEW_AUDIO_MENU,atoi(argv[2]),0);
+        if (!strcmp(argv[1],"--media") && argc>2)return FAILED((HRESULT)SendMessageW(owner,WM_PREVIEW_MEDIA,atoi(argv[2]),0))?3:0;
+        if (!strcmp(argv[1],"--media-enabled") && argc>2)SendMessageW(owner,WM_APP+123,atoi(argv[2]),0);
         return 0;
     }
     swprintf(previewShareRoot,256,L"Software\\SystemTransparency.Preview\\InputShare-%lu",GetCurrentProcessId());
+    SetCurrentProcessExplicitAppUserModelID(L"SystemTransparency.Preview");
     previewApp=new_App(); previewApp.settings.language=LANGUAGE_KOREAN;
     previewApp.settings.save=previewSave; previewApp.applyExplorerAutoAll=previewWindows;
     appContext=&previewApp;
@@ -174,6 +206,7 @@ int main(int argc,char** argv) {
         if (dashboard.window && IsDialogMessageW(dashboard.window,&message)) continue;
         TranslateMessage(&message); DispatchMessageW(&message);
     }
+    if(previewMediaContext)mediaNativeBackend.close(previewMediaContext);
     destroyDashboard(); InputShare_destroy(previewApp.inputShare);
     DestroyWindow(previewBackdrop);
     RegDeleteTreeW(HKEY_CURRENT_USER,previewShareRoot);

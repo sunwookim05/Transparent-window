@@ -26,7 +26,7 @@
 #define SHARE_VERSION 2u
 #define SHARE_QUEUE 1024
 typedef enum { SP_HELLO=1, SP_ACCEPT, SP_DENY, SP_PING, SP_TAKE, SP_GRANT,
-    SP_RETURN, SP_MOVE, SP_BUTTON, SP_KEY, SP_BUSY, SP_EDGE, SP_RELEASED, SP_CLIPBOARD, SP_AUDIO } SharePacketType;
+    SP_RETURN, SP_MOVE, SP_BUTTON, SP_KEY, SP_BUSY, SP_EDGE, SP_RELEASED, SP_CLIPBOARD, SP_AUDIO, SP_MEDIA } SharePacketType;
 typedef struct { DWORD magic, version, type, a, b, c, d, e; } SharePacket;
 typedef struct { SLIST_ENTRY entry; SharePacket packet; } ShareQueueNode;
 typedef struct { WORD scan, flags; BOOL down; } ShareHeldKey;
@@ -35,6 +35,9 @@ typedef struct ClipShare ClipShare;
 typedef struct ClipMessage ClipMessage;
 typedef struct AudioShare AudioShare;
 typedef struct AudioLink AudioLink;
+typedef struct MediaShare MediaShare;
+typedef struct MediaLink MediaLink;
+#define SHARE_MEDIA_CAPABILITY 0x4d454431u
 #define SHARE_AUDIO_CAPABILITY 0x41554431u
 #define SHARE_CLIP_CAPABILITY 0x434C5031u
 #define SHARE_CLIP_FRAGMENT 4096u
@@ -84,6 +87,9 @@ struct InputShare {
     AudioShare* audio;
     AudioLink* audioLink;
     volatile LONG audioPeer;
+    MediaShare* media;
+    MediaLink* mediaLink;
+    volatile LONG mediaPeer;
 };
 
 #include "InputShareTls.inc"
@@ -134,6 +140,16 @@ static BOOL audioPending(InputShare* link);
 static BOOL audioWriteOne(InputShare* link,ShareTls* tls);
 static BOOL audioReadPacket(InputShare* link,ShareTls* tls,const SharePacket* packet);
 static void audioSnapshot(InputShare* root,int device,InputShareComputer* computer);
+static MediaShare* mediaCreate(InputShare* root);
+static void mediaRefresh(InputShare* root,int device,BOOL policy);
+static void mediaStop(InputShare* root);
+static void mediaFree(InputShare* root);
+static void mediaLinkOpened(InputShare* link);
+static void mediaLinkClosed(InputShare* link);
+static BOOL mediaPending(InputShare* link);
+static BOOL mediaWriteOne(InputShare* link,ShareTls* tls);
+static BOOL mediaReadPacket(InputShare* link,ShareTls* tls,const SharePacket* packet);
+static void mediaSnapshot(InputShare* root,int device,InputShareComputer* computer);
 
 BOOL InputShare_validName(const WCHAR* name) {
     if (!name || !*name || wcslen(name) >= INPUT_SHARE_NAME || *name == L'.' || *name == L'-') return FALSE;
@@ -297,8 +313,8 @@ static BOOL packetRead(ShareTls* tls, SharePacket* packet, ULONGLONG deadline) {
     DWORD* words=(DWORD*)packet;
     for (unsigned i=0;i<sizeof(*packet)/sizeof(DWORD);i++) words[i]=ntohl(words[i]);
     return packet->magic == SHARE_MAGIC && packet->version == SHARE_VERSION &&
-        packet->type >= SP_HELLO && packet->type <= SP_AUDIO &&
-        (packet->type == SP_HELLO ? packet->e <= 7 : packet->type == SP_CLIPBOARD ?
+        packet->type >= SP_HELLO && packet->type <= SP_MEDIA &&
+        (packet->type == SP_HELLO ? packet->e <= 15 : packet->type == SP_CLIPBOARD || packet->type == SP_MEDIA ?
             packet->e <= SHARE_CLIP_FRAGMENT && packet->d <= SHARE_CLIP_MAX && packet->c <= packet->d && packet->e <= packet->d-packet->c : packet->e == 0);
 }
 
@@ -456,13 +472,16 @@ static BOOL sharePair(InputShare* self, ShareTls* tls, BOOL server, const WCHAR*
         BOOL capable=clipAvailable(self->groupRoot);
         self->audioPeer=FALSE;
         BOOL audioCapable=self->groupRoot && self->groupRoot->audio;
-        if (!packetWrite(tls,sharePacket(SP_ACCEPT,capable ? SHARE_CLIP_CAPABILITY : 0,audioCapable ? SHARE_AUDIO_CAPABILITY : 0,0,0))) return FALSE;
+        self->mediaPeer=FALSE;
+        BOOL mediaCapable=self->groupRoot && self->groupRoot->media;
+        if (!packetWrite(tls,sharePacket(SP_ACCEPT,capable ? SHARE_CLIP_CAPABILITY : 0,audioCapable ? SHARE_AUDIO_CAPABILITY : 0,mediaCapable ? SHARE_MEDIA_CAPABILITY : 0,0))) return FALSE;
     } else {
         SharePacket answer;
         if (!packetRead(tls,&answer,GetTickCount64()+50000)) { shareStatus(self,SHARE_FAILED,SHARE_PROTOCOL_ERROR); return FALSE; }
         if (answer.type != SP_ACCEPT) { shareStatus(self,SHARE_FAILED,answer.a == SHARE_CAPACITY ? SHARE_CAPACITY : SHARE_DENIED); return FALSE; }
         self->clipboardPeer=answer.a == SHARE_CLIP_CAPABILITY && clipAvailable(self->groupRoot);
         self->audioPeer=answer.b == SHARE_AUDIO_CAPABILITY && self->groupRoot && self->groupRoot->audio;
+        self->mediaPeer=answer.c == SHARE_MEDIA_CAPABILITY && self->groupRoot && self->groupRoot->media;
         if (!self->enabled || self->disconnect || self->closing) return FALSE;
         if (!trusted && !shareRemember(self,name,fingerprint,generation)) { shareStatus(self,SHARE_FAILED,SHARE_IDENTITY_ERROR); return FALSE; }
     }
@@ -505,6 +524,7 @@ static BOOL shareBeginSending(InputShare* self, ShareTls* tls) {
 static BOOL shareHandlePacket(InputShare* self, ShareTls* tls, const SharePacket* packet) {
     if (packet->type == SP_CLIPBOARD) return self->clipboardPeer && clipReadPacket(self,tls,packet);
     if (packet->type == SP_AUDIO) return self->audioPeer && audioReadPacket(self,tls,packet);
+    if (packet->type == SP_MEDIA) return self->mediaPeer && mediaReadPacket(self,tls,packet);
     if (self->group) return shareGroupPacket(self,tls,packet);
     switch (packet->type) {
         case SP_PING: return TRUE;
@@ -558,7 +578,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
     self->screen=shareScreen();
     SharePacket hello=sharePacket(SP_HELLO,self->screen.left,self->screen.top,
         self->screen.right-self->screen.left,self->screen.bottom-self->screen.top), peer;
-    hello.e=(self->snapshot.peerOnLeft != FALSE) | (!server && self->clipboardPeer ? 2u : 0u) | (!server && self->audioPeer ? 4u : 0u);
+    hello.e=(self->snapshot.peerOnLeft != FALSE) | (!server && self->clipboardPeer ? 2u : 0u) | (!server && self->audioPeer ? 4u : 0u) | (!server && self->mediaPeer ? 8u : 0u);
     if (!packetWrite(tls,hello) || !packetRead(tls,&peer,GetTickCount64()+5000) || peer.type != SP_HELLO ||
             !peer.c || !peer.d || peer.c > 1048576 || peer.d > 1048576 ||
             (LONG)peer.a < -1048576 || (LONG)peer.a > 1048576 || (LONG)peer.b < -1048576 || (LONG)peer.b > 1048576)
@@ -567,6 +587,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
         AcquireSRWLockExclusive(&self->stateLock); self->snapshot.peerOnLeft=!(peer.e&1); ReleaseSRWLockExclusive(&self->stateLock);
         self->clipboardPeer=(peer.e&2) != 0 && clipAvailable(self->groupRoot);
         self->audioPeer=(peer.e&4) != 0 && self->groupRoot && self->groupRoot->audio;
+        self->mediaPeer=(peer.e&8) != 0 && self->groupRoot && self->groupRoot->media;
     }
     self->peerScreen=(RECT){(LONG)peer.a,(LONG)peer.b,(LONG)peer.a+(LONG)peer.c,(LONG)peer.b+(LONG)peer.d};
     WSAEVENT network=WSACreateEvent();
@@ -578,6 +599,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
     InterlockedExchange(&self->queueFailed,0); InterlockedExchange(&self->connected,1);
     clipLinkOpened(self);
     audioLinkOpened(self);
+    mediaLinkOpened(self);
     self->cooldown=GetTickCount64()+700;
     shareStatus(self,SHARE_CONNECTED,SHARE_OK); shareSave(self);
     ULONGLONG lastReceived=GetTickCount64(), lastPing=lastReceived;
@@ -597,7 +619,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
             else if (!packetWrite(tls,packet)) { error=SHARE_NETWORK_ERROR; break; }
             else if (self->group && packet.type == SP_RETURN && packet.b == 1) InterlockedExchange(&self->control,0);
         if (error) break;
-        if (!audioWriteOne(self,tls) || !clipWriteOne(self,tls)) { error=SHARE_NETWORK_ERROR; break; }
+        if (!audioWriteOne(self,tls) || !mediaWriteOne(self,tls) || !clipWriteOne(self,tls)) { error=SHARE_NETWORK_ERROR; break; }
         ULONGLONG now=GetTickCount64();
         if (now-lastReceived > 6000) { error=SHARE_TIMEOUT; break; }
         if (now-lastPing >= 1000) {
@@ -613,7 +635,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
             continue;
         }
         HANDLE events[]={self->stop,self->wake,network};
-        if (self->packetBatch || QueryDepthSList(&self->pendingPackets) || audioPending(self) || clipPending(self)) continue;
+        if (self->packetBatch || QueryDepthSList(&self->pendingPackets) || audioPending(self) || mediaPending(self) || clipPending(self)) continue;
         DWORD result=WaitForMultipleObjects(3,events,FALSE,1000);
         if (result == WAIT_OBJECT_0+2) {
             WSANETWORKEVENTS occurred;
@@ -623,7 +645,7 @@ static InputShareError shareSession(InputShare* self, ShareTls* tls, BOOL server
         }
     }
     WSAEventSelect(tls->socket,NULL,0); WSACloseEvent(network);
-    InterlockedExchange(&self->connected,0); audioLinkClosed(self); clipLinkClosed(self); shareControlOff(self);
+    InterlockedExchange(&self->connected,0); mediaLinkClosed(self); audioLinkClosed(self); clipLinkClosed(self); shareControlOff(self);
     return error;
 }
 
@@ -673,7 +695,7 @@ static void shareReleaseReference(InputShare* self) {
     if (self->thread) CloseHandle(self->thread);
     CloseHandle(self->stop); CloseHandle(self->abort); CloseHandle(self->wake); CloseHandle(self->approvalEvent);
     _aligned_free(self->packetPool);
-    if (self->facade) { audioFree(self); clipFree(self); }
+    if (self->facade) { mediaFree(self); audioFree(self); clipFree(self); }
     if (self->facade) free(self->group);
     SecureZeroMemory(self,sizeof(*self)); free(self);
     if (root) shareReleaseReference(root);
@@ -810,7 +832,7 @@ void InputShare_destroy(InputShare* self) {
     }
     InterlockedExchange(&self->closing,1); InterlockedExchange(&self->enabled,0);
     self->owner=NULL; SetEvent(self->stop); SetEvent(self->abort); SetEvent(self->wake); SetEvent(self->approvalEvent);
-    if (self->facade) { audioStop(self); clipStop(self); }
+    if (self->facade) { mediaStop(self); audioStop(self); clipStop(self); }
     if (self->facade) shareGroupDestroy(self);
     if (self->thread) WaitForSingleObject(self->thread,3000);
     shareReleaseReference(self);
@@ -1106,3 +1128,4 @@ BOOL InputShare_mouse(InputShare* self, WPARAM message, const MSLLHOOKSTRUCT* mo
 #include "InputShareGroup.inc"
 #include "InputShareClipboard.inc"
 #include "InputShareAudio.inc"
+#include "InputShareMedia.inc"

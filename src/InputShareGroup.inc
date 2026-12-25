@@ -27,6 +27,7 @@ struct ShareGroup {
     ULONGLONG mainRevision;
     BOOL audioEnabled[INPUT_SHARE_COMPUTERS];
     int audioVolume[INPUT_SHARE_COMPUTERS];
+    BOOL mediaEnabled[INPUT_SHARE_COMPUTERS];
 };
 enum { SHARE_RIGHT, SHARE_LEFT, SHARE_DOWN, SHARE_UP };
 static DWORD WINAPI shareGroupListener(void* parameter);
@@ -61,10 +62,10 @@ static void shareGroupSave(InputShare* root) {
     ShareGroup* group=root->group; if (!group || !root->facade) return;
     WCHAR names[4][INPUT_SHARE_NAME],mainComputer[INPUT_SHARE_NAME],mainAuthor[INPUT_SHARE_NAME];
     ULONGLONG mainRevision;
-    DWORD order[4],dialers[4],clipboards[4],audioEnabled[4],audioVolumes[4],layout,selected,reconnect,sensitivity;
+    DWORD order[4],dialers[4],clipboards[4],audioEnabled[4],audioVolumes[4],mediaEnabled[4],layout,selected,reconnect,sensitivity;
     AcquireSRWLockShared(&group->lock);
     memcpy(names,group->names,sizeof(names));
-    for (int i=0;i<4;i++) { order[i]=(DWORD)group->order[i]; dialers[i]=group->dialer[i] != FALSE; clipboards[i]=group->clipboardMasks[i]; audioEnabled[i]=group->audioEnabled[i] != FALSE; audioVolumes[i]=(DWORD)group->audioVolume[i]; }
+    for (int i=0;i<4;i++) { order[i]=(DWORD)group->order[i]; dialers[i]=group->dialer[i] != FALSE; clipboards[i]=group->clipboardMasks[i]; audioEnabled[i]=group->audioEnabled[i] != FALSE; audioVolumes[i]=(DWORD)group->audioVolume[i]; mediaEnabled[i]=group->mediaEnabled[i] != FALSE; }
     lstrcpynW(mainComputer,group->mainComputer,INPUT_SHARE_NAME);lstrcpynW(mainAuthor,group->mainAuthor,INPUT_SHARE_NAME);mainRevision=group->mainRevision;
     layout=(DWORD)group->layout; selected=(DWORD)group->selected; reconnect=group->autoReconnect != FALSE; sensitivity=(DWORD)root->sensitivity;
     ReleaseSRWLockShared(&group->lock);
@@ -91,6 +92,7 @@ static void shareGroupSave(InputShare* root) {
         RegSetValueExW(key,value,0,REG_DWORD,(BYTE*)&clipboards[i],sizeof(DWORD));
         swprintf(value,48,L"AudioEnabled%d",i);RegSetValueExW(key,value,0,REG_DWORD,(BYTE*)&audioEnabled[i],sizeof(DWORD));
         swprintf(value,48,L"AudioVolume%d",i);RegSetValueExW(key,value,0,REG_DWORD,(BYTE*)&audioVolumes[i],sizeof(DWORD));
+        swprintf(value,48,L"MediaEnabled%d",i);RegSetValueExW(key,value,0,REG_DWORD,(BYTE*)&mediaEnabled[i],sizeof(DWORD));
     }
     RegCloseKey(key);
 }
@@ -136,6 +138,7 @@ static void shareGroupSnapshot(InputShare* root,InputShareSnapshot* snapshot) {
         if (computer->connected) snapshot->connectedComputers++;
         clipSnapshot(root,device,computer);
         audioSnapshot(root,device,computer);
+        mediaSnapshot(root,device,computer);
         if (root->enabled && !computer->connected && !link && *computer->name && group->autoReconnect &&
                 group->dialer[device] && !group->suspended[device] && !group->blocked[device]) {
             computer->status=SHARE_RECONNECTING;
@@ -220,7 +223,7 @@ BOOL InputShare_setComputer(InputShare* root,int computer,const WCHAR* name) {
         lstrcpynW(group->names[computer],name,INPUT_SHARE_NAME);
         group->suspended[computer]=FALSE; group->blocked[computer]=FALSE; group->dialer[computer]=TRUE;
         group->retryAt[computer]=0; group->failures[computer]=0;
-        if (newPeer) { group->clipboardMasks[computer]=3; group->audioEnabled[computer]=FALSE;group->audioVolume[computer]=100; }
+        if (newPeer) { group->clipboardMasks[computer]=3; group->audioEnabled[computer]=FALSE;group->audioVolume[computer]=100;group->mediaEnabled[computer]=TRUE; }
     }
     ReleaseSRWLockExclusive(&group->lock);
     if (valid) { audioRefresh(root,computer,TRUE); groupChanged(root); }
@@ -267,7 +270,7 @@ static InputShare* shareGroupCreate(InputShare* root,BOOL enabled) {
     group->selected=1; group->active=group->transferTo=group->transferFrom=-1;
     group->autoReconnect=TRUE; group->listenPort=INPUT_SHARE_PORT;
     lstrcpynW(group->settingsKey,SHARE_SETTINGS_KEY,512);
-    for (int i=0;i<4;i++) { group->order[i]=i; group->states[i]=SHARE_READY; group->clipboardMasks[i]=3; group->audioVolume[i]=100; }
+    for (int i=0;i<4;i++) { group->order[i]=i; group->states[i]=SHARE_READY; group->clipboardMasks[i]=3; group->audioVolume[i]=100; group->mediaEnabled[i]=TRUE; }
     HKEY key; DWORD version=0;
     if (RegOpenKeyExW(HKEY_CURRENT_USER,SHARE_SETTINGS_KEY,0,KEY_QUERY_VALUE,&key) == ERROR_SUCCESS) {
         DWORD value;
@@ -303,6 +306,7 @@ static InputShare* shareGroupCreate(InputShare* root,BOOL enabled) {
                 if (groupReadDword(key,field,&value) && value <= 3) group->clipboardMasks[i]=value;
                 swprintf(field,48,L"AudioEnabled%d",i);if(groupReadDword(key,field,&value)&&value<=1)group->audioEnabled[i]=(BOOL)value;
                 swprintf(field,48,L"AudioVolume%d",i);if(groupReadDword(key,field,&value)&&value<=100)group->audioVolume[i]=(int)value;
+                swprintf(field,48,L"MediaEnabled%d",i);if(groupReadDword(key,field,&value)&&value<=1)group->mediaEnabled[i]=(BOOL)value;
             }
         }
         RegCloseKey(key);
@@ -319,6 +323,7 @@ static InputShare* shareGroupCreate(InputShare* root,BOOL enabled) {
     }
     root->clipboard=clipCreate(root);
     root->audio=audioCreate(root);
+    root->media=mediaCreate(root);
     if (enabled) InputShare_enable(root,TRUE);
     return root;
 }
@@ -442,7 +447,7 @@ static void shareGroupReset(InputShare* root) {
     memset(group->names,0,sizeof(group->names)); memset(group->failures,0,sizeof(group->failures));
     memset(group->retryAt,0,sizeof(group->retryAt)); memset(group->blocked,0,sizeof(group->blocked));
     memset(group->dialer,0,sizeof(group->dialer)); group->layout=SHARE_LAYOUT_ROW; group->selected=1; group->autoReconnect=TRUE;
-    for (int i=0;i<4;i++) { group->order[i]=i; group->suspended[i]=FALSE; group->states[i]=SHARE_READY; group->errors[i]=SHARE_OK; group->clipboardMasks[i]=3;group->audioEnabled[i]=FALSE;group->audioVolume[i]=100; }
+    for (int i=0;i<4;i++) { group->order[i]=i; group->suspended[i]=FALSE; group->states[i]=SHARE_READY; group->errors[i]=SHARE_OK; group->clipboardMasks[i]=3;group->audioEnabled[i]=FALSE;group->audioVolume[i]=100; group->mediaEnabled[i]=TRUE; }
     group->mainComputer[0]=group->mainAuthor[0]=0;group->mainRevision=0;
     root->sensitivity=100; ReleaseSRWLockExclusive(&group->lock);
 }

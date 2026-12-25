@@ -22,6 +22,9 @@ static INT WSAAPI resolvePeer(PCWSTR name, PCWSTR port, const ADDRINFOW* hints, 
 static const struct AudioBackend* memoryBackend(InputShare* root);
 #define SHARE_SETTINGS_KEY testRoot
 #define SHARE_NO_FIREWALL
+#ifndef SHARE_TEST_MEDIA
+#define SHARE_NO_MEDIA
+#endif
 #define SHARE_NO_CLIPBOARD
 #define SHARE_SEND_INPUT noInput
 #define SHARE_GROUP_LOCAL_ADDRESS(address) ((ntohl((address).s_addr) >> 24) == 127)

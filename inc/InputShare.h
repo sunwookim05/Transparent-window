@@ -38,6 +38,8 @@ typedef struct {
     int audioVolume;
     InputShareAudioStatus audioStatus;
     HRESULT audioError;
+    BOOL mediaSharing, mediaSupported;
+    HRESULT mediaError;
 } InputShareComputer;
 typedef struct {
     InputShareStatus status;
@@ -92,4 +94,5 @@ void InputShare_cancelTransfer(InputShare* self, int computer);
 BOOL InputShare_setMainComputer(InputShare* self, int computer); /* -1 none, 0 this PC */
 void InputShare_setAudioSharing(InputShare* self, int computer, BOOL enabled);
 void InputShare_setAudioVolume(InputShare* self, int computer, int percent);
+void InputShare_setMediaSharing(InputShare* self, int computer, BOOL enabled);
 #endif

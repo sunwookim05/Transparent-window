@@ -29,6 +29,7 @@ It is written in C with the Win32 API. The app is distributed as a single execut
   - automatic encrypted transport and release of held keys/buttons when a connection closes.
 - Text clipboard and file/folder copying over approved PC-sharing connections, with separate text/file switches for each PC. Files stream when pasted, with current-file progress, cancellation and retry by pasting again.
 - Select a main PC to hear the other connected PCs' system audio through its default speakers or headphones. Audio is opt-in at both ends, with a separate switch and receiving volume for each PC.
+- Mirror a sharing PC's Windows media session into the main PC's Quick Settings media card: title, artist, album art, playback state and available timeline, with play/pause/previous/next routed back to that PC. Media information has its own per-PC switch.
 - Automatic Explorer transparency for supported Windows Explorer and shell windows.
 - Automatic game protection, enabled by default: recognized games are excluded from automatic and shortcut-driven window transparency, using local Windows and launcher installation records without a list of individual game titles.
 - Manual transparency controls with configurable hotkeys:
@@ -190,6 +191,21 @@ Uses standard [Windows WASAPI loopback](https://learn.microsoft.com/en-us/window
 Audio uses the existing approved TLS connection on TCP 49433. Input has priority, then bounded audio frames, then file fragments. The wire format is uncompressed 48 kHz stereo PCM16, approximately **1.54 Mbit/s per active sub PC** before transport overhead. Bounded buffering drops stale audio instead of accumulating a long delay; network and device buffering still add latency, so this is not a zero-latency gaming-audio link.
 
 These are native configuration captures with offline example PCs. Four-manager tests use real Windows TLS and memory-only sample buffers; native WASAPI initialization was checked without starting capture or playback. Physical two-PC listening still needs confirmation. See [1.6.0 notes](docs/releases/1.6.0.md).
+
+## Media information in Quick Settings
+
+For this feature, update both PCs to **1.7.0 or later**. With the main PC and audio sharing configured, leave **Media info** enabled for the other PC at both ends. It defaults to on alongside the existing audio permission; audio itself still defaults to off. The same switch is in **right-click → Setting → Share audio → [PC]**. Turning off Media info keeps the audio stream available.
+
+On Windows 11, open the main PC's **Quick Settings (Win+A)** to see the shared session's title, artist, album art, playback state and timeline when the source provides them. The artist line includes the source PC's name. Each of up to three connected sources has a separate Windows media session; Windows chooses the visible card and provides session switching. Play, Pause, Previous and Next are enabled only when the source player supports them and are sent back to that source. Muting its receiving volume keeps the card; disabling sharing, closing the source session or changing the main removes the corresponding card.
+
+![Per-PC audio and media-information switches](docs/images/1.7.0/media-sharing-en.png)
+![Media information disabled while audio stays enabled](docs/images/1.7.0/media-disabled-en.png)
+![Equivalent right-click media-information switch](docs/images/1.7.0/media-menu-en.png)
+![A paused fixture published to Windows Quick Settings](docs/images/1.7.0/quick-media-en.png)
+
+The source must expose its current session through [Windows Global System Media Transport Controls](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmanager). This API requires Windows 10 1809 or later; Quick Settings placement is controlled by Windows. Apps that do not provide media information continue sharing audio. Each PC contributes the session Windows currently selects, rather than every tab or player at once. No website scraping, media-file download or local-player key injection is used. Thumbnail streams are bounded to 512 KiB and 2,048×2,048 pixels; unsupported artwork is omitted while text remains available.
+
+Screenshots use offline example peers and fabricated paused metadata; no music is played. Native Windows tests verify three published sessions, title/artist/album/artwork/timeline, and all four media commands over real TLS to memory-only source fixtures. Physical two-PC media mirroring still needs confirmation. See [1.7.0 notes](docs/releases/1.7.0.md).
 
 ## Screenshots
 
