@@ -32,13 +32,15 @@ static InputShare* nodes[4];
 static ShareIdentity identities[4];
 static const WCHAR* names[] = { L"CLIP-A", L"CLIP-B", L"CLIP-C", L"CLIP-D" };
 static const char* stage = "startup";
+static unsigned fixtureChunks = 33, largeGiB;
+static DWORD testTimeout = 45000;
 static WCHAR fixture[MAX_PATH], folder[MAX_PATH], largeFile[MAX_PATH], emptyFile[MAX_PATH], emptyFolder[MAX_PATH],
     destination[MAX_PATH], sparseFile[MAX_PATH];
 static HANDLE testDone;
 static DWORD WINAPI watchdog(void* unused)
 {
     (void)unused;
-    if (WaitForSingleObject(testDone, 45000) == WAIT_TIMEOUT) {
+    if (WaitForSingleObject(testDone, testTimeout) == WAIT_TIMEOUT) {
         fprintf(stderr, "Clipboard test timed out [%s]\n", stage);
         TerminateProcess(GetCurrentProcess(), 2);
     }
@@ -141,12 +143,18 @@ static void copyPath(const WCHAR* path)
     assert(SetClipboardData(CF_HDROP, memory));
     assert(CloseClipboard());
 }
+static BOOL patternedChunk(unsigned chunk)
+{
+    return !largeGiB || chunk < 2 || chunk == 65535 || chunk == 65536 || chunk == 262143 || chunk == 262144
+        || chunk == fixtureChunks - 1;
+}
 static void makeFixtures(void)
 {
     WCHAR temporary[MAX_PATH];
     assert(GetTempPathW(MAX_PATH, temporary));
-    swprintf(fixture, MAX_PATH, L"%lsTransparency.Clipboard.%lu.%llu", temporary, GetCurrentProcessId(),
-        (unsigned long long)GetTickCount64());
+    if (!GetEnvironmentVariableW(L"SYSTEMTRANSPARENCY_TEST_FIXTURE", fixture, MAX_PATH))
+        swprintf(fixture, MAX_PATH, L"%lsTransparency.Clipboard.%lu.%llu", temporary, GetCurrentProcessId(),
+            (unsigned long long)GetTickCount64());
     assert(CreateDirectoryW(fixture, NULL));
     swprintf(folder, MAX_PATH, L"%ls\\테스트 folder", fixture);
     assert(CreateDirectoryW(folder, NULL));
@@ -159,7 +167,17 @@ static void makeFixtures(void)
     BYTE bytes[65536];
     for (unsigned i = 0; i < sizeof(bytes); i++)
         bytes[i] = (BYTE)(i * 17 + 3);
-    for (unsigned i = 0; i < 33; i++) {
+    if (largeGiB) {
+        DWORD returned;
+        assert(DeviceIoControl(file, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &returned, NULL));
+        LARGE_INTEGER size = { .QuadPart = (LONGLONG)fixtureChunks * sizeof(bytes) };
+        assert(SetFilePointerEx(file, size, NULL, FILE_BEGIN) && SetEndOfFile(file));
+    }
+    for (unsigned i = 0; i < fixtureChunks; i++) {
+        if (!patternedChunk(i))
+            continue;
+        LARGE_INTEGER position = { .QuadPart = (LONGLONG)i * sizeof(bytes) };
+        assert(SetFilePointerEx(file, position, NULL, FILE_BEGIN));
         DWORD written;
         assert(WriteFile(file, bytes, sizeof(bytes), &written, NULL) && written == sizeof(bytes));
     }
@@ -360,7 +378,8 @@ static void checkFiles(void)
     IStream* clone = NULL;
     assert(SUCCEEDED(stream->lpVtbl->Clone(stream, &clone)));
     STATSTG stat;
-    assert(SUCCEEDED(clone->lpVtbl->Stat(clone, &stat, STATFLAG_NONAME)) && stat.cbSize.QuadPart == 33 * 65536);
+    assert(SUCCEEDED(clone->lpVtbl->Stat(clone, &stat, STATFLAG_NONAME))
+        && stat.cbSize.QuadPart == (ULONGLONG)fixtureChunks * 65536);
     clone->lpVtbl->Release(clone);
     stage = "cancel and retry with a new paste";
     InputShare_cancelTransfer(nodes[1], 1);
@@ -395,7 +414,7 @@ static void checkFiles(void)
     swprintf(received, MAX_PATH, L"%ls\\테스트 folder\\data.bin", destination);
     IDataObjectAsyncCapability* async = NULL;
     assert(SUCCEEDED(object->lpVtbl->QueryInterface(object, &clipAsyncId, (void**)&async)));
-    ULONGLONG until = GetTickCount64() + 15000;
+    ULONGLONG started = GetTickCount64(), until = started + (largeGiB ? testTimeout - 15000 : 15000), reported = 0;
     HANDLE file = INVALID_HANDLE_VALUE;
     while (GetTickCount64() < until) {
         pump();
@@ -406,6 +425,14 @@ static void checkFiles(void)
                 received, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (file != INVALID_HANDLE_VALUE)
             break;
+        if (largeGiB && GetTickCount64() - reported >= 5000) {
+            InputShareSnapshot snapshot;
+            InputShare_snapshot(nodes[1], &snapshot);
+            printf("Shell copy: %.2f / %u GiB\n", (double)snapshot.computers[1].transferredBytes / (1024 * 1024 * 1024),
+                largeGiB);
+            fflush(stdout);
+            reported = GetTickCount64();
+        }
         Sleep(10);
     }
     async->lpVtbl->Release(async);
@@ -413,13 +440,22 @@ static void checkFiles(void)
         fprintf(stderr, "Shell copy did not finish: error=%lu receiver=%lu sender=%lu\n", GetLastError(),
             nodes[1]->clipboard->progress[1].error, nodes[0]->clipboard->progress[1].error);
     assert(file != INVALID_HANDLE_VALUE);
-    for (unsigned chunk = 0; chunk < 33; chunk++) {
+    LARGE_INTEGER copiedSize;
+    assert(GetFileSizeEx(file, &copiedSize) && (ULONGLONG)copiedSize.QuadPart == (ULONGLONG)fixtureChunks * 65536);
+    BYTE expected[65536], zero[65536] = { 0 };
+    for (unsigned i = 0; i < sizeof(expected); i++)
+        expected[i] = (BYTE)(i * 17 + 3);
+    for (unsigned chunk = 0; chunk < fixtureChunks; chunk++) {
         DWORD count;
         assert(ReadFile(file, bytes, sizeof(bytes), &count, NULL) && count == sizeof(bytes));
-        for (unsigned i = 0; i < sizeof(bytes); i++)
-            assert(bytes[i] == (BYTE)(i * 17 + 3));
+        assert(!memcmp(bytes, patternedChunk(chunk) ? expected : zero, sizeof(bytes)));
     }
     CloseHandle(file);
+    if (largeGiB) {
+        printf("Verified every byte of the %u GiB Windows Shell folder copy in %.1f seconds.\n", largeGiB,
+            (double)(GetTickCount64() - started) / 1000);
+        fflush(stdout);
+    }
     swprintf(received, MAX_PATH, L"%ls\\테스트 folder\\empty directory", destination);
     assert(GetFileAttributesW(received) & FILE_ATTRIBUTE_DIRECTORY);
     checkDuplex(largeIndex);
@@ -514,9 +550,16 @@ static void cleanupFiles(void)
     assert(DeleteFileW(largeFile) && DeleteFileW(emptyFile) && RemoveDirectoryW(emptyFolder) && RemoveDirectoryW(folder)
         && RemoveDirectoryW(fixture));
 }
-int main(void)
+int main(int argc, char** argv)
 {
     _set_error_mode(_OUT_TO_STDERR);
+    if (argc == 2) {
+        largeGiB = (unsigned)strtoul(argv[1], NULL, 10);
+        assert(largeGiB >= 1 && largeGiB <= 20);
+        fixtureChunks = largeGiB * 16384;
+        testTimeout = largeGiB * 90000 + 60000;
+    } else
+        assert(argc == 1);
     testDone = CreateEventW(NULL, TRUE, FALSE, NULL);
     assert(testDone);
     HANDLE timeout = CreateThread(NULL, 0, watchdog, NULL, 0, NULL);

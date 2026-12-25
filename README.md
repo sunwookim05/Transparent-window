@@ -162,6 +162,8 @@ Clipboard updates start with new copies after sharing is enabled; the existing c
 
 This version supports plain Unicode text up to **1 MiB**, and file offers containing up to **4,096 entries**, including directories, with each relative item path shorter than **260 UTF-16 characters**. File sizes and stream offsets are 64-bit. Reparse points such as symbolic links, junctions and cloud placeholders are rejected. Rich text, images, clipboard history, virtual attachments without file-system paths, and automatic clipboard relaying through another PC are outside this version's scope. If a source file changes or an offer expires after subsequent copies, copy it again.
 
+**20 GB files and uncompressed folders:** the 4,096 limit counts files/directories, not bytes. File contents stream in bounded chunks without buffering the entire file in memory. A folder containing a **20 GiB file (21,474,836,480 bytes)** is covered by the optional full-transfer check below; 20 GiB is a tested size, not a new file-size cap. Keep both apps and the source file available during copying, and allow enough space on the receiving PC. Interrupted copies are retried by pasting again.
+
 ![Text enabled and files disabled only for the selected PC](docs/images/1.5.0/clipboard-profile-en.png)
 ![The same per-PC options in the right-click menu](docs/images/1.5.0/clipboard-menu-en.png)
 
@@ -237,6 +239,8 @@ This project uses GCC/MinGW and the Windows resource compiler.
 ```
 
 The script first builds `ShellTap.dll`, which is embedded in the executable. The build links only the application's modules. Standalone utility modules are retained in the repository but excluded from the tray executable. To keep an existing executable, pass `-OutputPath build/SystemTransparency.check.exe`.
+
+For a full large-file clipboard check, run `./tests/runClipboardShare.ps1 -LargeFileGiB 20` on Windows. It transfers a folder containing a 20 GiB file through the production TLS and Windows Shell virtual-file path, then compares every destination byte. The source fixture is sparse with known data near the start, 4 GiB, 16 GiB and end; the whole logical file is streamed. The destination uses real disk space, so the runner requires the requested size plus 4 GiB free and removes its unique temporary folder afterward. The default test retains a small fixture. Both modes use a private window station and clipboard, with no contact to physical peers.
 
 ## Notes
 
