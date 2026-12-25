@@ -194,7 +194,7 @@ These are native configuration captures with offline example PCs. Four-manager t
 
 ## Media information in Quick Settings
 
-For this feature, update both PCs to **1.7.0 or later**. With the main PC and audio sharing configured, leave **Media info** enabled for the other PC at both ends. It defaults to on alongside the existing audio permission; audio itself still defaults to off. The same switch is in **right-click → Setting → Share audio → [PC]**. Turning off Media info keeps the audio stream available.
+For this feature, update both PCs to **1.7.1 or later**. With the main PC and audio sharing configured, leave **Media info** enabled for the other PC at both ends. It defaults to on alongside the existing audio permission; audio itself still defaults to off. The same switch is in **right-click → Setting → Share audio → [PC]**. Turning off Media info keeps the audio stream available.
 
 On Windows 11, open the main PC's **Quick Settings (Win+A)** to see the shared session's title, artist, album art, playback state and timeline when the source provides them. The artist line includes the source PC's name. Each of up to three connected sources has a separate Windows media session; Windows chooses the visible card and provides session switching. Play, Pause, Previous and Next are enabled only when the source player supports them and are sent back to that source. Muting its receiving volume keeps the card; disabling sharing, closing the source session or changing the main removes the corresponding card.
 
@@ -205,7 +205,7 @@ On Windows 11, open the main PC's **Quick Settings (Win+A)** to see the shared s
 
 The source must expose its current session through [Windows Global System Media Transport Controls](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmanager). This API requires Windows 10 1809 or later; Quick Settings placement is controlled by Windows. Apps that do not provide media information continue sharing audio. Each PC contributes the session Windows currently selects, rather than every tab or player at once. No website scraping, media-file download or local-player key injection is used. Thumbnail streams are bounded to 512 KiB and 2,048×2,048 pixels; unsupported artwork is omitted while text remains available.
 
-Screenshots use offline example peers and fabricated paused metadata; no music is played. Native Windows tests verify three published sessions, title/artist/album/artwork/timeline, and all four media commands over real TLS to memory-only source fixtures. Physical two-PC media mirroring still needs confirmation. See [1.7.0 notes](docs/releases/1.7.0.md).
+Screenshots use offline example peers and fabricated paused metadata; no music is played. Native Windows tests verify three published sessions, title/artist/album/artwork/timeline, and all four media commands over real TLS to memory-only source fixtures. Physical two-PC media mirroring still needs confirmation. See [1.7.1 notes](docs/releases/1.7.1.md).
 
 ## Screenshots
 

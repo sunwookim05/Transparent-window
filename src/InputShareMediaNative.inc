@@ -13,6 +13,7 @@ typedef HRESULT(STDMETHODCALLTYPE* MediaStringPut)(void*, HSTRING);
 typedef HRESULT(STDMETHODCALLTYPE* MediaObjectPut)(void*, void*);
 typedef HRESULT(STDMETHODCALLTYPE* MediaTimeGet)(void*, LONGLONG*);
 typedef HRESULT(STDMETHODCALLTYPE* MediaTimePut)(void*, LONGLONG);
+typedef HRESULT(STDMETHODCALLTYPE* MediaDoubleGet)(void*, double*);
 typedef HRESULT(STDMETHODCALLTYPE* MediaNoArgs)(void*);
 typedef HRESULT(STDMETHODCALLTYPE* MediaForWindow)(void*, HWND, REFIID, void**);
 typedef HRESULT(STDMETHODCALLTYPE* MediaAddEvent)(void*, void*, LONGLONG*);
@@ -317,6 +318,22 @@ static void mediaNativeCover(MediaNative* native, void* properties, MediaData* d
     mediaRelease(operation);
     mediaRelease(reference);
 }
+/* GSMTC.Position is a snapshot at LastUpdatedTime, not a running clock. */
+static LONGLONG mediaTimelinePosition(
+    LONGLONG start, LONGLONG end, LONGLONG position, LONGLONG updated, LONGLONG now, BOOL playing, double rate)
+{
+    if (start < 0 || end < start || end - start > 7LL * 24 * 3600 * 10000000 || position < start)
+        return 0;
+    LONGLONG duration = end - start, relative = min(position, end) - start;
+    if (playing && updated > 0 && now > updated) {
+        if (!isfinite(rate) || rate <= 0 || rate > 16)
+            rate = 1;
+        double advance = (double)(now - updated) * rate;
+        LONGLONG remaining = duration - relative;
+        relative += advance >= (double)remaining ? remaining : (LONGLONG)advance;
+    }
+    return relative;
+}
 static HRESULT mediaNativeRead(void* context, MediaData* data)
 {
     MediaNative* native = context;
@@ -374,13 +391,23 @@ static HRESULT mediaNativeRead(void* context, MediaData* data)
             }
         }
         if (SUCCEEDED(MEDIA_CALL(session, 8, MediaObjectGet)(session, &timeline)) && timeline) {
-            LONGLONG start = 0, end = 0, position = 0;
+            LONGLONG start = 0, end = 0, position = 0, updated = 0;
             MEDIA_CALL(timeline, 6, MediaTimeGet)(timeline, &start);
             MEDIA_CALL(timeline, 7, MediaTimeGet)(timeline, &end);
             MEDIA_CALL(timeline, 10, MediaTimeGet)(timeline, &position);
+            MEDIA_CALL(timeline, 11, MediaTimeGet)(timeline, &updated);
             if (end >= start && start >= 0 && end - start <= 7LL * 24 * 3600 * 10000000) {
+                double rate = 1;
+                void* reference = NULL;
+                if (playback && SUCCEEDED(MEDIA_CALL(playback, 10, MediaObjectGet)(playback, &reference)) && reference)
+                    MEDIA_CALL(reference, 6, MediaDoubleGet)(reference, &rate);
+                mediaRelease(reference);
+                FILETIME time;
+                GetSystemTimeAsFileTime(&time);
+                ULARGE_INTEGER now = { .LowPart = time.dwLowDateTime, .HighPart = time.dwHighDateTime };
                 data->wire.duration = end - start;
-                data->wire.position = position <= start ? 0 : min(end, position) - start;
+                data->wire.position = mediaTimelinePosition(
+                    start, end, position, updated, (LONGLONG)now.QuadPart, data->wire.status == 3, rate);
             }
         }
         native->session = session;

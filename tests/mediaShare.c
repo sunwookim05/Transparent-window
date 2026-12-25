@@ -332,6 +332,14 @@ int main(int argc, char** argv)
     setvbuf(stdout, NULL, _IONBF, 0);
     swprintf(testRoot, 256, L"Software\\SystemTransparency.Tests\\Media-%lu", GetCurrentProcessId());
     mediaFixtureInit();
+    const LONGLONG second = 10000000;
+    assert(mediaTimelinePosition(0, 180 * second, 30 * second, 10 * second, 11 * second, TRUE, 1) == 31 * second);
+    assert(mediaTimelinePosition(0, 180 * second, 30 * second, 10 * second, 11 * second, TRUE, 2) == 32 * second);
+    assert(mediaTimelinePosition(0, 180 * second, 30 * second, 10 * second, 11 * second, FALSE, 1) == 30 * second);
+    assert(mediaTimelinePosition(0, 180 * second, 30 * second, 12 * second, 11 * second, TRUE, 1) == 30 * second);
+    assert(mediaTimelinePosition(0, 180 * second, 179 * second, 10 * second, 12 * second, TRUE, 2) == 180 * second);
+    assert(mediaTimelinePosition(0, 180 * second, -1, 10 * second, 11 * second, TRUE, 1) == 0);
+    assert(mediaTimelinePosition(0, 180 * second, 30 * second, 10 * second, 11 * second, TRUE, NAN) == 31 * second);
     if (argc == 2 && (!strcmp(argv[1], "--native") || !strcmp(argv[1], "--native-implicit"))) {
         checkNativePublisher(!strcmp(argv[1], "--native"));
         RegDeleteTreeW(HKEY_CURRENT_USER, testRoot);
