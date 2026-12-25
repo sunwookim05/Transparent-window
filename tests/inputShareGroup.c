@@ -23,6 +23,7 @@ static void tracePacket(void* link,const void* packet);
 #define SHARE_SETTINGS_KEY testRoot
 #define SHARE_NO_FIREWALL
 #define SHARE_NO_CLIPBOARD
+#define SHARE_NO_AUDIO
 #define SHARE_SEND_INPUT recordInput
 #define GetAsyncKeyState noKeys
 #define SHARE_GROUP_LOCAL_ADDRESS(address) ((ntohl((address).s_addr)>>24) == 127)

@@ -20,6 +20,7 @@ static UINT WINAPI noInput(UINT count, LPINPUT inputs, int size)
 static INT WSAAPI resolvePeer(PCWSTR name, PCWSTR service, const ADDRINFOW* hints, PADDRINFOW* result);
 #define SHARE_SETTINGS_KEY testRoot
 #define SHARE_NO_FIREWALL
+#define SHARE_NO_AUDIO
 #define SHARE_SEND_INPUT noInput
 #define SHARE_GROUP_LOCAL_ADDRESS(address) ((ntohl((address).s_addr) >> 24) == 127)
 #define SHARE_CONNECT_LOCAL_ADDRESS(address) ((ntohl((address).s_addr) >> 24) == 127)

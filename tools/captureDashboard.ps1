@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = 'docs/images/1.5.0',[switch]$AlphaOnly,[switch]$GamesOnly,[switch]$ClipboardOnly)
+param([string]$OutputDirectory = 'docs/images/1.6.0',[switch]$AlphaOnly,[switch]$GamesOnly,[switch]$ClipboardOnly,[switch]$AudioOnly)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 Add-Type -AssemblyName System.Drawing
@@ -74,11 +74,32 @@ try {
     $helper = Start-Process ./build/previewDashboard.exe -WindowStyle Hidden -PassThru
     Start-Sleep -Milliseconds 1200
     $window = [DashboardCapture]::FindSurface($helper.Id,'SystemTransparency.Dashboard')
-    if (!$window) { throw 'Dashboard preview unavailable.' }
+    if ($window -eq [IntPtr]::Zero) { throw 'Dashboard preview unavailable.' }
     [DashboardCapture]::ShowWindow($window,5) | Out-Null
     [DashboardCapture]::SetForegroundWindow($window) | Out-Null
     foreach ($language in @('ko','en')) {
         & ./build/previewDashboard.exe --language $language
+        if ($AudioOnly) {
+            & ./build/previewDashboard.exe --layout row
+            foreach ($profile in @(1,2,3)) {
+                & ./build/previewDashboard.exe --audio-profile $profile
+                Start-Sleep -Milliseconds 250
+                $name=@('audio-main','audio-sub','audio-muted')[$profile-1]
+                Save-NativeCapture $window (Join-Path $destination "$name-$language.png") -FromScreen
+            }
+            & ./build/previewDashboard.exe --audio-profile 1
+            foreach ($menu in @(0,1)) {
+                & ./build/previewDashboard.exe --audio-menu $menu
+                Start-Sleep -Milliseconds 350
+                $popup=[DashboardCapture]::FindSurface($helper.Id,'TransparencyContextSurface')
+                if ($popup -eq [IntPtr]::Zero) { throw 'Audio menu preview unavailable.' }
+                $name=if ($menu) { 'audio-menu' } else { 'main-menu' }
+                Save-NativeCapture $popup (Join-Path $destination "$name-$language.png") -FromScreen
+                & ./build/previewDashboard.exe --page 1
+                Start-Sleep -Milliseconds 250
+            }
+            continue
+        }
         if ($ClipboardOnly) {
             & ./build/previewDashboard.exe --layout row
             foreach ($profile in @(1,2)) {
@@ -146,7 +167,7 @@ try {
         & ./build/previewDashboard.exe --page 1
         Start-Sleep -Milliseconds 150
     }
-    $viewCount = if ($ClipboardOnly) { 8 } elseif ($GamesOnly) { 4 } elseif ($AlphaOnly) { 6 } else { 16 }
+    $viewCount = if ($AudioOnly) { 10 } elseif ($ClipboardOnly) { 8 } elseif ($GamesOnly) { 4 } elseif ($AlphaOnly) { 6 } else { 16 }
     Write-Output "Captured $viewCount production UI views in $destination"
 } finally {
     if ($helper -and !$helper.HasExited) { & ./build/previewDashboard.exe --close; $helper.WaitForExit(5000) | Out-Null }

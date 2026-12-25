@@ -7,6 +7,7 @@ static WCHAR previewShareRoot[256];
 #define SHARE_SETTINGS_KEY previewShareRoot
 #define SHARE_NO_FIREWALL
 #define SHARE_NO_CLIPBOARD
+#define SHARE_NO_AUDIO
 #include "../src/InputShare.c"
 #include "../src/App.c"
 #define PREVIEW_CLASS L"SystemTransparency.Dashboard.Preview.Owner"
@@ -20,6 +21,8 @@ static WCHAR previewShareRoot[256];
 #define WM_PREVIEW_GAMES (WM_APP+117)
 #define WM_PREVIEW_CLIPBOARD (WM_APP+118)
 #define WM_PREVIEW_CLIPBOARD_PROFILE (WM_APP+119)
+#define WM_PREVIEW_AUDIO_PROFILE (WM_APP+120)
+#define WM_PREVIEW_AUDIO_MENU (WM_APP+121)
 static App previewApp;
 static HWND previewBackdrop;
 static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l) {
@@ -36,6 +39,36 @@ static LRESULT CALLBACK backdropProc(HWND window,UINT message,WPARAM w,LPARAM l)
 static void previewSave(Settings* settings) { (void)settings; }
 static void previewWindows(App* app) { (void)app; }
 static LRESULT CALLBACK previewProc(HWND window,UINT message,WPARAM w,LPARAM l) {
+    if (message == WM_PREVIEW_AUDIO_PROFILE) {
+        if (activeTrayMenu) finishTrayMenu(0);
+        InputShare_setMainComputer(previewApp.inputShare,w == 2 ? 1 : 0);
+        InputShare_setAudioSharing(previewApp.inputShare,1,TRUE);
+        InputShare_setAudioSharing(previewApp.inputShare,2,TRUE);
+        InputShare_setAudioSharing(previewApp.inputShare,3,FALSE);
+        InputShare_setAudioVolume(previewApp.inputShare,1,w == 3 ? 0 : 75);
+        InputShare_selectComputer(previewApp.inputShare,1);
+        showDashboard(&previewApp,1); refreshDashboard(); return 0;
+    }
+    if (message == WM_PREVIEW_AUDIO_MENU) {
+        RECT frame; GetWindowRect(dashboard.window,&frame); ShowWindow(dashboard.window,SW_HIDE);
+        InputShareSnapshot snapshot; InputShare_snapshot(previewApp.inputShare,&snapshot);
+        HMENU options=CreatePopupMenu(); resetMenuItems();
+        if (!w) {
+            appendDarkMenu(options,MF_STRING,ID_AUDIO_MAIN_BASE,dashText(L"선택 안 함",L"None"),!*snapshot.mainComputer,false);
+            WCHAR local[INPUT_SHARE_NAME+32]; swprintf(local,INPUT_SHARE_NAME+32,L"%ls (%ls)",snapshot.localName,dashText(L"이 PC",L"this PC"));
+            appendDarkMenu(options,MF_STRING,ID_AUDIO_MAIN_BASE+1,local,snapshot.isMainComputer,false);
+            for (int i=1;i<4;i++) appendDarkMenu(options,MF_STRING,ID_AUDIO_MAIN_BASE+i+1,snapshot.computers[i].name,
+                dashSameComputer(snapshot.mainComputer,snapshot.computers[i].name),false);
+        } else {
+            int device=1; InputShareComputer* pc=&snapshot.computers[device];
+            appendDarkMenu(options,MF_STRING|MF_DISABLED,0,pc->name,false,false);
+            appendDarkMenu(options,MF_STRING,ID_AUDIO_BASE+device*16,dashAudioSharing(),pc->audioSharing,false);
+            const WCHAR* names[]={dashText(L"음소거",L"Mute"),L"25%",L"50%",L"75%",L"100%"}; const int values[]={0,25,50,75,100};
+            for (int i=0;i<5;i++) appendDarkMenu(options,MF_STRING,ID_AUDIO_BASE+device*16+i+1,names[i],pc->audioVolume==values[i],false);
+        }
+        trackTrayContextMenu(options,(POINT){frame.left+130,frame.top+190},window); DestroyMenu(options);
+        ShowWindow(dashboard.window,SW_SHOW); return 0;
+    }
     if (message == WM_PREVIEW_CLIPBOARD_PROFILE) {
         if (activeTrayMenu) finishTrayMenu(0);
         InputShare_setClipboardSharing(previewApp.inputShare,2,TRUE,w != 2);
@@ -115,6 +148,8 @@ int main(int argc,char** argv) {
         if (!strcmp(argv[1],"--games-menu")) PostMessageW(owner,WM_PREVIEW_GAMES,0,0);
         if (!strcmp(argv[1],"--clipboard-menu")) PostMessageW(owner,WM_PREVIEW_CLIPBOARD,0,0);
         if (!strcmp(argv[1],"--clipboard-profile") && argc > 2) SendMessageW(owner,WM_PREVIEW_CLIPBOARD_PROFILE,atoi(argv[2]),0);
+        if (!strcmp(argv[1],"--audio-profile") && argc > 2) SendMessageW(owner,WM_PREVIEW_AUDIO_PROFILE,atoi(argv[2]),0);
+        if (!strcmp(argv[1],"--audio-menu") && argc > 2) PostMessageW(owner,WM_PREVIEW_AUDIO_MENU,atoi(argv[2]),0);
         return 0;
     }
     swprintf(previewShareRoot,256,L"Software\\SystemTransparency.Preview\\InputShare-%lu",GetCurrentProcessId());

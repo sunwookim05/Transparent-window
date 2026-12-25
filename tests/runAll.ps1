@@ -5,7 +5,7 @@ Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
     $checks = @(
         'runUpdaterBuffer.ps1', 'runSettingsSupport.ps1', 'runSupportLifecycle.ps1',
-        'runTrackerLifecycle.ps1', 'runInstallerLifecycle.ps1', 'runShellHosts.ps1', 'runInputShare.ps1', 'runInputShareGroup.ps1', 'runClipboardShare.ps1', 'runUpdateLifecycle.ps1'
+        'runTrackerLifecycle.ps1', 'runInstallerLifecycle.ps1', 'runShellHosts.ps1', 'runInputShare.ps1', 'runInputShareGroup.ps1', 'runClipboardShare.ps1', 'runAudioShare.ps1', 'runUpdateLifecycle.ps1'
     )
     foreach ($check in $checks) {
         $scriptPath = Join-Path $PSScriptRoot $check

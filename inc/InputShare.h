@@ -17,6 +17,12 @@ typedef enum {
     SHARE_DENIED, SHARE_TIMEOUT, SHARE_PROTOCOL_ERROR, SHARE_QUEUE_FULL, SHARE_INPUT_ERROR,
     SHARE_CAPACITY, SHARE_BUSY, SHARE_EDGES_DISABLED, SHARE_RECORDING_ACTIVE, SHARE_PEER_NOT_READY
 } InputShareError;
+typedef enum {
+    SHARE_AUDIO_OFF, SHARE_AUDIO_SELECT_MAIN, SHARE_AUDIO_CONNECT_MAIN,
+    SHARE_AUDIO_UPGRADE, SHARE_AUDIO_WAIT_PERMISSION, SHARE_AUDIO_OTHER_MAIN,
+    SHARE_AUDIO_SENDING, SHARE_AUDIO_RECEIVING, SHARE_AUDIO_WAITING,
+    SHARE_AUDIO_DEVICE_ERROR, SHARE_AUDIO_MUTED
+} InputShareAudioStatus;
 typedef struct {
     WCHAR name[INPUT_SHARE_NAME];
     InputShareStatus status;
@@ -28,6 +34,10 @@ typedef struct {
     DWORD transferError;
     ULONGLONG transferredBytes, transferBytes, bytesPerSecond;
     WCHAR transferName[MAX_PATH];
+    BOOL audioSupported, audioSharing;
+    int audioVolume;
+    InputShareAudioStatus audioStatus;
+    HRESULT audioError;
 } InputShareComputer;
 typedef struct {
     InputShareStatus status;
@@ -44,6 +54,8 @@ typedef struct {
     DWORD pendingRequestId;
     int pendingComputer;
     InputShareComputer computers[INPUT_SHARE_COMPUTERS];
+    WCHAR mainComputer[INPUT_SHARE_NAME];
+    BOOL isMainComputer;
 } InputShareSnapshot;
 
 InputShare* InputShare_create(HWND owner, UINT notification);
@@ -77,4 +89,7 @@ void InputShare_setSensitivity(InputShare* self, int percent);
 void InputShare_setAutoReconnect(InputShare* self, BOOL enabled);
 void InputShare_setClipboardSharing(InputShare* self, int computer, BOOL text, BOOL files);
 void InputShare_cancelTransfer(InputShare* self, int computer);
+BOOL InputShare_setMainComputer(InputShare* self, int computer); /* -1 none, 0 this PC */
+void InputShare_setAudioSharing(InputShare* self, int computer, BOOL enabled);
+void InputShare_setAudioVolume(InputShare* self, int computer, int percent);
 #endif

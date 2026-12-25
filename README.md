@@ -2,7 +2,7 @@
 
 [English](https://github.com/sunwookim05/Transparent-window/blob/main/README.md) | [Korean](https://github.com/sunwookim05/Transparent-window/blob/main/translations/ko.md)
 
-System Transparency is a lightweight Windows tray utility for adjustable transparency and sharing a keyboard, mouse, text clipboard, files and folders across up to four PCs on the same local network.
+System Transparency is a lightweight Windows tray utility for adjustable transparency and sharing a keyboard, mouse, text clipboard, files, folders and system audio across up to four PCs on the same local network.
 
 It is written in C with the Win32 API. The app is distributed as a single executable: on first run it can install itself into the user profile, register the required certificate, create a highest-privilege startup task, and keep itself updated from GitHub Releases.
 
@@ -28,6 +28,7 @@ It is written in C with the Win32 API. The app is distributed as a single execut
   - emergency return with `Ctrl + Alt + F12` or the dashboard's **Return to this PC** button
   - automatic encrypted transport and release of held keys/buttons when a connection closes.
 - Text clipboard and file/folder copying over approved PC-sharing connections, with separate text/file switches for each PC. Files stream when pasted, with current-file progress, cancellation and retry by pasting again.
+- Select a main PC to hear the other connected PCs' system audio through its default speakers or headphones. Audio is opt-in at both ends, with a separate switch and receiving volume for each PC.
 - Automatic Explorer transparency for supported Windows Explorer and shell windows.
 - Automatic game protection, enabled by default: recognized games are excluded from automatic and shortcut-driven window transparency, using local Windows and launcher installation records without a list of individual game titles.
 - Manual transparency controls with configurable hotkeys:
@@ -165,6 +166,28 @@ This version supports plain Unicode text up to **1 MiB**, and file offers contai
 ![The same per-PC options in the right-click menu](docs/images/1.5.0/clipboard-menu-en.png)
 
 These are native controls with offline example peers. Validation uses four local production managers with real Windows TLS and a private clipboard, including Windows Shell folder copying, concurrent streams in both directions, cancellation/retry, revocation and sparse-file reads beyond 4 GiB. Physical two-PC clipboard/file copying still needs confirmation. See [1.5.0 notes](docs/releases/1.5.0.md).
+
+## Hear other PCs on a main PC
+
+Update participating PCs to **1.6.0 or later**. In **PC sharing**:
+
+1. On the computer where you want to listen, set **Main PC → This PC**. The main-PC choice is saved and synchronized over approved connections; it can also be changed from another PC.
+2. Connect each sub PC directly to that main PC. On the main PC, select each sub PC's tile and enable **Share audio**. On each sub PC, select the main PC's tile and enable **Share audio** there too.
+3. On the main PC, adjust each selected sub PC's volume from **0–100%**. Zero mutes that stream; other PCs retain their own values. Use **None** to clear the main-PC selection, or turn off an individual audio switch.
+
+Audio defaults to **off**, with no main PC selected. **Right-click → Setting → Share audio** provides the same main-PC selector and per-PC switches, plus Mute / 25 / 50 / 75 / 100% presets. The dashboard keeps the existing minimal frame and follows Explorer's opacity. Choosing a main PC does not change who controls the mouse or automatically create connections.
+
+![Main PC with a selected sub PC at 75%](docs/images/1.6.0/audio-main-en.png)
+![A sub PC selects the listening PC](docs/images/1.6.0/audio-sub-en.png)
+![Mute one PC independently](docs/images/1.6.0/audio-muted-en.png)
+![Main-PC selection in the right-click menu](docs/images/1.6.0/main-menu-en.png)
+![Per-PC audio controls in the right-click menu](docs/images/1.6.0/audio-menu-en.png)
+
+Uses standard [Windows WASAPI loopback](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) to send the sub PC's default multimedia output to the main PC's default multimedia output. Microphones are excluded, and the sub PC's local speaker settings are retained. Up to three sub-PC streams are mixed on the main PC; the main does not capture or send its own output back. Default-device changes and recoverable device errors are retried automatically. Protected content, exclusive output and device-specific routing can limit what loopback provides.
+
+Audio uses the existing approved TLS connection on TCP 49433. Input has priority, then bounded audio frames, then file fragments. The wire format is uncompressed 48 kHz stereo PCM16, approximately **1.54 Mbit/s per active sub PC** before transport overhead. Bounded buffering drops stale audio instead of accumulating a long delay; network and device buffering still add latency, so this is not a zero-latency gaming-audio link.
+
+These are native configuration captures with offline example PCs. Four-manager tests use real Windows TLS and memory-only sample buffers; native WASAPI initialization was checked without starting capture or playback. Physical two-PC listening still needs confirmation. See [1.6.0 notes](docs/releases/1.6.0.md).
 
 ## Screenshots
 

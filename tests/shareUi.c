@@ -11,6 +11,7 @@ static UINT WINAPI recordUiInput(UINT count, LPINPUT input, int size) {
 #define SHARE_SETTINGS_KEY shareUiRoot
 #define SHARE_NO_FIREWALL
 #define SHARE_NO_CLIPBOARD
+#define SHARE_NO_AUDIO
 #define SHARE_SEND_INPUT recordUiInput
 #include "../src/InputShare.c"
 #include "../src/App.c"
@@ -39,6 +40,33 @@ static void CALLBACK clickClipboardMenu(HWND owner,UINT message,UINT_PTR timer,D
         SendMessageW(activeTrayMenu->popups[0].window,WM_LBUTTONUP,0,MAKELPARAM(point.x,point.y));
     }
 }
+static int audioMenuAction;
+static void CALLBACK clickAudioMenu(HWND owner,UINT message,UINT_PTR timer,DWORD time) {
+    (void)message;(void)time;KillTimer(owner,timer);assert(activeTrayMenu && menuItemCount < 192);
+    for(int stage=0;stage<4;stage++) {
+        TrayMenuPopup* popup=&activeTrayMenu->popups[stage];int selected=-1;
+        for(int i=0;i<popup->count;i++) {
+            MenuItemData* item=(MenuItemData*)popup->items[i].dwItemData;
+            const WCHAR* text=stage==0?tr(STR_SETTING):stage==1?dashAudioSharing():audioMenuAction==0?L"Main PC":L"PC-B";
+            UINT command=audioMenuAction==0?ID_AUDIO_MAIN_BASE+1:ID_AUDIO_BASE+32+(audioMenuAction==1?0:4);
+            if(item&&(stage==3?popup->items[i].wID==command:!wcscmp(item->text,text)))selected=i;
+        }
+        assert(selected>=0);POINT point={popup->rows[selected].left+20,popup->rows[selected].top+16};ClientToScreen(popup->window,&point);ScreenToClient(activeTrayMenu->popups[0].window,&point);
+        SendMessageW(activeTrayMenu->popups[0].window,WM_LBUTTONDOWN,0,MAKELPARAM(point.x,point.y));SendMessageW(activeTrayMenu->popups[0].window,WM_LBUTTONUP,0,MAKELPARAM(point.x,point.y));
+    }
+}
+static void testAudioControls(App* app) {
+    InputShareSnapshot snapshot;InputShare_snapshot(app->inputShare,&snapshot);assert(!snapshot.isMainComputer&&!snapshot.computers[2].audioSharing);
+    SendMessageW(dashControl(DASH_SHARE_MAIN),CB_SETCURSEL,1,0);SendMessageW(dashboard.window,WM_COMMAND,MAKEWPARAM(DASH_SHARE_MAIN,CBN_SELCHANGE),(LPARAM)dashControl(DASH_SHARE_MAIN));
+    InputShare_snapshot(app->inputShare,&snapshot);assert(snapshot.isMainComputer);
+    SendMessageW(dashControl(DASH_SHARE_AUDIO),BM_CLICK,0,0);assert(IsWindowEnabled(dashControl(DASH_SHARE_AUDIO_VOLUME)));
+    SendMessageW(dashControl(DASH_SHARE_AUDIO_VOLUME),TBM_SETPOS,TRUE,37);SendMessageW(dashboard.window,WM_HSCROLL,TB_THUMBPOSITION,(LPARAM)dashControl(DASH_SHARE_AUDIO_VOLUME));
+    InputShare_snapshot(app->inputShare,&snapshot);assert(snapshot.computers[2].audioSharing&&snapshot.computers[2].audioVolume==37&&!snapshot.computers[1].audioSharing);
+    SendMessageW(dashControl(DASH_SHARE_MAIN),CB_SETCURSEL,3,0);SendMessageW(dashboard.window,WM_COMMAND,MAKEWPARAM(DASH_SHARE_MAIN,CBN_SELCHANGE),(LPARAM)dashControl(DASH_SHARE_MAIN));assert(!IsWindowEnabled(dashControl(DASH_SHARE_AUDIO_VOLUME)));
+    for(audioMenuAction=0;audioMenuAction<3;audioMenuAction++){assert(SetTimer(app->trayWindow,902,20,clickAudioMenu));trayMenuPoint=(POINT){400,300};trayMenuPending=TRUE;SendMessageW(app->trayWindow,WM_OPEN_TRAY_MENU,0,0);if(audioMenuAction==1)InputShare_setAudioSharing(app->inputShare,2,TRUE);}
+    InputShare_snapshot(app->inputShare,&snapshot);assert(snapshot.isMainComputer&&snapshot.computers[2].audioSharing&&snapshot.computers[2].audioVolume==75);
+    InputShare_setAudioSharing(app->inputShare,2,FALSE);InputShare_setMainComputer(app->inputShare,-1);pump();
+}
 static DWORD WINAPI testUi(void* parameter) {
     assert(SetThreadDesktop((HDESK)parameter));
     App app=new_App(); appContext=&app; app.settings.save=noSave; app.settings.language=LANGUAGE_ENGLISH;
@@ -53,6 +81,7 @@ static DWORD WINAPI testUi(void* parameter) {
     SendMessageW(dashControl(DASH_SHARE_DEVICE_BASE+2),BM_CLICK,0,0);
     InputShareSnapshot groupState; InputShare_snapshot(app.inputShare,&groupState); assert(groupState.selectedComputer == 2);
     assert(groupState.computers[2].textSharing && groupState.computers[2].fileSharing);
+    testAudioControls(&app);
     SendMessageW(dashControl(DASH_SHARE_TEXT),BM_CLICK,0,0);
     SendMessageW(dashControl(DASH_SHARE_FILES),BM_CLICK,0,0);
     InputShare_snapshot(app.inputShare,&groupState);
@@ -151,6 +180,6 @@ int main(void) {
     DWORD code=1; GetExitCodeThread(thread,&code); CloseHandle(thread); CloseDesktop(desktop);
     RegDeleteTreeW(HKEY_CURRENT_USER,shareUiRoot);
     if (code) return 1;
-    puts("Sharing UI: four device tiles, row/grid selection, drag reordering, per-PC editing/removal, sensitivity, automatic reconnection, approval request binding, dashboard/right-click shortcut recording and cancellation passed on a private desktop.");
+    puts("Sharing UI: four device tiles, row/grid selection, drag reordering, per-PC editing/removal, sensitivity, automatic reconnection, approval request binding, dashboard/right-click shortcut recording, main-PC selection and per-PC audio/volume passed on a private desktop.");
     return 0;
 }
